@@ -1,41 +1,24 @@
-// Local storage service for OrcaInsta with future extensibility
-import { TypographyConfig } from '../types';
+// Local storage service for OrcaInsta
+import {
+  PreviewMode,
+  TypographyConfig,
+  LayoutDensity,
+  FontStyleChoice,
+  FrameStyleChoice,
+} from '../types';
 
-interface TypographySettings extends TypographyConfig {
-  fontFamily?: 'sans' | 'serif' | 'mono';
-  customCSS?: string;
-}
-
-interface StoredData {
+export interface StoredData {
   version: string;
   timestamp: number;
   markdown: string;
   themeId: string;
-  typography: TypographySettings;
-  // Future extensions
-  fontScheme?: string;
-  aiSettings?: {
-    autoFormat: boolean;
-    customPrompts: string[];
-  };
-  importHistory?: Array<{
-    id: string;
-    source: 'text-selection' | 'ai-chat-response' | 'markdown-codeblock';
-    content: string;
-    timestamp: number;
-    url?: string;
-  }>;
-  metadata?: {
-    wordCount: number;
-    lastEdited: number;
-    exportCount: number;
-  };
+  previewMode?: PreviewMode;
+  typography: TypographyConfig;
 }
 
 const STORAGE_KEY = 'orca-insta-data';
-const CURRENT_VERSION = '1.1.0';
+const CURRENT_VERSION = '2.1.0';
 
-// Safe localStorage wrapper
 const safeLocalStorage = {
   get: (key: string): string | null => {
     try {
@@ -59,65 +42,120 @@ const safeLocalStorage = {
     } catch {
       return false;
     }
-  }
+  },
 };
 
-// Create default data structure
+export function normalizeLegacyThemeId(rawId?: string): string {
+  if (!rawId) return 'print';
+  switch (rawId) {
+    case 'vintage-press':
+    case 'paper':
+      return 'print';
+    case 'simple-light':
+      return 'minimal';
+    case 'forest':
+      return 'botanical';
+    case 'simple-dark':
+    case 'sunset-warm':
+    case 'gradient-purple':
+      return 'night-cold';
+    default:
+      return rawId;
+  }
+}
+
+export function normalizeLegacyDensity(raw?: string): LayoutDensity {
+  switch (raw) {
+    case 'compact':
+    case 'tight':
+      return 'compact';
+    case 'balanced':
+    case 'normal':
+    case 'relaxed':
+      return 'balanced';
+    case 'airy':
+    case 'loose':
+    default:
+      return 'airy';
+  }
+}
+
+function normalizeFontStyle(raw?: string): FontStyleChoice {
+  if (raw === 'sans' || raw === 'serif' || raw === 'auto') return raw;
+  return 'auto';
+}
+
+function normalizeFrameStyle(raw?: string): FrameStyleChoice {
+  if (raw === 'none' || raw === 'single' || raw === 'double') return raw;
+  return 'single';
+}
+
 function createDefaultData(): StoredData {
   return {
     version: CURRENT_VERSION,
     timestamp: Date.now(),
     markdown: '',
-    themeId: 'simple-light',
+    themeId: 'print',
+    previewMode: 'long',
     typography: {
       fontSize: 'base',
-      lineHeight: 'loose',
-      fontFamily: 'sans'
-    }
-  };
-}
-
-// Data migration functions
-function migrateFromV1_0_0(oldData: any): StoredData {
-  return {
-    version: CURRENT_VERSION,
-    timestamp: oldData.timestamp || Date.now(),
-    markdown: oldData.markdown || '',
-    themeId: oldData.themeId || 'simple-light',
-    typography: {
-      fontSize: oldData.typography?.fontSize || 'base',
-      lineHeight: oldData.typography?.lineHeight || 'loose',
-      fontFamily: 'sans'
-    }
+      lineHeight: 'airy',
+      fontStyle: 'auto',
+      frameStyle: 'single',
+      enableMotifs: true,
+      showPageNumbers: true,
+      customFooter: '',
+    },
   };
 }
 
 function migrateData(oldData: any): StoredData {
-  const version = oldData.version || '1.0.0';
-
-  switch (version) {
-    case '1.0.0':
-      return migrateFromV1_0_0(oldData);
-    case CURRENT_VERSION:
-      return oldData;
-    default:
-      console.warn(`Unknown data version: ${version}, resetting to defaults`);
-      return createDefaultData();
+  if (!oldData || typeof oldData !== 'object') {
+    return createDefaultData();
   }
+
+  const rawFontSize = oldData.typography?.fontSize;
+  const validFontSize =
+    rawFontSize === 'sm' || rawFontSize === 'base' || rawFontSize === 'lg' || rawFontSize === 'xl'
+      ? rawFontSize
+      : 'base';
+
+  return {
+    version: CURRENT_VERSION,
+    timestamp: oldData.timestamp || Date.now(),
+    markdown: typeof oldData.markdown === 'string' ? oldData.markdown : '',
+    themeId: normalizeLegacyThemeId(typeof oldData.themeId === 'string' ? oldData.themeId : 'print'),
+    previewMode: oldData.previewMode === 'xh' ? 'xh' : 'long',
+    typography: {
+      fontSize: validFontSize,
+      lineHeight: normalizeLegacyDensity(oldData.typography?.lineHeight),
+      fontStyle: normalizeFontStyle(oldData.typography?.fontStyle),
+      frameStyle: normalizeFrameStyle(oldData.typography?.frameStyle),
+      enableMotifs:
+        typeof oldData.typography?.enableMotifs === 'boolean'
+          ? oldData.typography.enableMotifs
+          : true,
+      showPageNumbers:
+        typeof oldData.typography?.showPageNumbers === 'boolean'
+          ? oldData.typography.showPageNumbers
+          : true,
+      customFooter:
+        typeof oldData.typography?.customFooter === 'string'
+          ? oldData.typography.customFooter
+          : '',
+    },
+  };
 }
 
-// Storage service class
 export class StorageService {
-  private static debounceTimer: NodeJS.Timeout | null = null;
-  private static readonly SAVE_DELAY = 500; // ms
+  private static debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private static readonly SAVE_DELAY = 400;
 
   static loadData(): StoredData | null {
     try {
       const stored = safeLocalStorage.get(STORAGE_KEY);
       if (!stored) return null;
-
-      const parsed = JSON.parse(stored);
-      return migrateData(parsed);
+      return migrateData(JSON.parse(stored));
     } catch (error) {
       console.warn('Failed to load stored data:', error);
       return null;
@@ -130,66 +168,32 @@ export class StorageService {
       const updatedData: StoredData = {
         ...currentData,
         ...data,
-        timestamp: Date.now()
+        timestamp: Date.now(),
       };
-
-      const serialized = JSON.stringify(updatedData);
-      return safeLocalStorage.set(STORAGE_KEY, serialized);
+      return safeLocalStorage.set(STORAGE_KEY, JSON.stringify(updatedData));
     } catch (error) {
       console.warn('Failed to save data:', error);
       return false;
     }
   }
 
-  // Debounced auto-save
   static autoSave(data: Partial<StoredData>): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
     }
-
     this.debounceTimer = setTimeout(() => {
       this.saveData(data);
     }, this.SAVE_DELAY);
   }
 
-  static clearData(): boolean {
-    return safeLocalStorage.remove(STORAGE_KEY);
-  }
-
-  // Utility methods for specific data types
   static saveMarkdown(markdown: string): boolean {
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
     return this.saveData({ markdown });
   }
 
-  static saveTheme(themeId: string): boolean {
-    return this.saveData({ themeId });
-  }
-
-  static saveTypography(typography: TypographySettings): boolean {
-    return this.saveData({ typography });
-  }
-
-  // Future extension methods
-  static addImportHistory(importData: StoredData['importHistory'][0]): boolean {
-    const currentData = this.loadData();
-    if (!currentData) return false;
-
-    const importHistory = currentData.importHistory || [];
-    importHistory.unshift({
-      id: `import_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      ...importData
-    });
-
-    // Keep only last 50 imports
-    if (importHistory.length > 50) {
-      importHistory.splice(50);
-    }
-
-    return this.saveData({ importHistory });
-  }
-
-  static getImportHistory(): StoredData['importHistory'] {
-    const data = this.loadData();
-    return data?.importHistory || [];
+  static clearData(): boolean {
+    return safeLocalStorage.remove(STORAGE_KEY);
   }
 }

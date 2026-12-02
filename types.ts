@@ -1,20 +1,51 @@
+export type ThemeId = 'print' | 'orca' | 'botanical' | 'indigo' | 'minimal' | 'night-cold';
+
+export type BulletStyle = 'diamond' | 'star' | 'leaf' | 'sparkle' | 'dash' | 'ice';
+
 export interface ThemeConfig {
-  id: string;
+  id: ThemeId;
   name: string;
-  background: string;
-  textColor: string;
+  subtitle: string;
+  swatch: string;
+  swatchDot?: string;
+  paperBg: string;
+  inkColor: string;
+  headingColor: string;
   accentColor: string;
-  cardBg: string;
-  cardBorder: string;
+  secondaryAccent: string;
+  mutedColor: string;
+  borderColor: string;
+  frameRgb: string;
   quoteBg: string;
-  shadowColor?: string;
+  codeBg: string;
+  codeText: string;
+  codeBorder: string;
+  highlightBg: string;
+  shadowClass: string;
+  defaultFont: 'sans' | 'print-serif' | 'poetic-serif';
+  bulletStyle: BulletStyle;
+  hasPaperGrain?: boolean;
+  isDark?: boolean;
 }
 
 export type PreviewMode = 'long' | 'xh';
 
+export type ExportAction = 'long' | 'long-split' | 'xh' | 'copy' | 'pdf' | null;
+
+export type LayoutDensity = 'compact' | 'balanced' | 'airy';
+
+export type FontStyleChoice = 'auto' | 'sans' | 'serif';
+
+export type FrameStyleChoice = 'none' | 'single' | 'double';
+
 export interface TypographyConfig {
   fontSize: 'sm' | 'base' | 'lg' | 'xl';
-  lineHeight: 'tight' | 'normal' | 'relaxed' | 'loose';
+  lineHeight: LayoutDensity;
+  fontStyle?: FontStyleChoice;
+  frameStyle?: FrameStyleChoice;
+  enableMotifs?: boolean;
+  showPageNumbers?: boolean;
+  customFooter?: string;
 }
 
 export interface EditorState {
