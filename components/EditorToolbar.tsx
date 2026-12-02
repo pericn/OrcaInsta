@@ -1,254 +1,265 @@
 import React, { useState, useEffect, RefObject } from 'react';
-import { Sparkles, Scissors, Shrink, RotateCcw, Loader2, Undo2, Check, X, Info } from 'lucide-react';
-import { TextDetectionService } from '../services/textDetectionService';
-import { DeepSeekService } from '../services/deepseekService';
-import { insertSpaceInMarkdown } from '../services/textUtils';
+import { Sparkles, Scissors, Shrink, RotateCcw, Undo2, BookOpen, Trash2, X } from 'lucide-react';
 import { PreviewMode } from '../types';
 
 interface EditorToolbarProps {
   markdown: string;
   onMarkdownChange: (text: string) => void;
-  onFormatError: (error: string) => void;
   previewMode: PreviewMode;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   textareaRef: RefObject<HTMLTextAreaElement>;
+  onOpenPromptAssistant: () => void;
+  canUndoAI: boolean;
+  onUndoAI: () => void;
+  onLoadSample: () => void;
+  onConfirmClearAll: () => void;
 }
 
-type OverlayType = 'page-break' | 'compress' | 'clear' | null;
+type BannerType = 'page-break' | 'compress' | 'clear-markers' | 'clear-all' | null;
 
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   markdown,
   onMarkdownChange,
-  onFormatError,
   previewMode,
   showToast,
-  textareaRef
+  textareaRef,
+  onOpenPromptAssistant,
+  canUndoAI,
+  onUndoAI,
+  onLoadSample,
+  onConfirmClearAll,
 }) => {
-  const [isFormatVisible, setIsFormatVisible] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isFormatted, setIsFormatted] = useState(false);
-  const [originalText, setOriginalText] = useState('');
-  const [activeOverlay, setActiveOverlay] = useState<OverlayType>(null);
-  const [countdown, setCountdown] = useState(10);
+  const [activeBanner, setActiveBanner] = useState<BannerType>(null);
 
-  // Check if format button should be visible
   useEffect(() => {
-    const shouldShow = TextDetectionService.shouldShowFormatButton(markdown);
-    setIsFormatVisible(shouldShow);
+    if (!activeBanner || activeBanner === 'clear-markers' || activeBanner === 'clear-all') return;
+    const timer = setTimeout(() => setActiveBanner(null), 5500);
+    return () => clearTimeout(timer);
+  }, [activeBanner]);
 
-    if (!shouldShow && !isLoading) {
-      setIsFormatted(false);
-      setOriginalText('');
-    }
-  }, [markdown, isLoading]);
-
-  // Handle auto-close timer for tips
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (activeOverlay && activeOverlay !== 'clear') {
-      setCountdown(10);
-      timer = setInterval(() => {
-        setCountdown((prev) => {
-          if (prev <= 1) {
-            setActiveOverlay(null);
-            return 10;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
-  }, [activeOverlay]);
-
-  const handleFormat = async () => {
-    if (isLoading) return;
-
-    setIsLoading(true);
-    try {
-      setOriginalText(markdown);
-      const aiFormattedText = await DeepSeekService.formatToMarkdown(markdown);
-      const finalFormattedText = insertSpaceInMarkdown(aiFormattedText);
-      onMarkdownChange(finalFormattedText);
-      setIsFormatted(true);
-      showToast('智能格式化已完成', 'success');
-    } catch (error) {
-      console.error('Formatting error:', error);
-      const errorMessage = error instanceof Error ? error.message : '格式化失败，请重试';
-      onFormatError(errorMessage);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleUndoFormat = () => {
-    if (originalText) {
-      onMarkdownChange(originalText);
-      setIsFormatted(false);
-      setOriginalText('');
-      showToast('已撤销格式化', 'info');
-    }
-  };
-
-  const insertMarker = async (marker: string, label: string, type: OverlayType) => {
-    if (!textareaRef.current) return;
-
+  const insertMarker = (marker: string, banner: BannerType) => {
     const textarea = textareaRef.current;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const value = textarea.value;
-
-    // Insert marker at cursor position
-    const newValue = value.substring(0, start) + marker + value.substring(end);
-    
-    // Update state
-    onMarkdownChange(newValue);
-
-    // Show Tip
-    setActiveOverlay(type);
-  };
-
-  const handleClearRequest = () => {
-    setActiveOverlay('clear');
-  };
-
-  const confirmClear = () => {
-    const newMarkdown = markdown.replace(/>>--->>|<<---<</g, '');
-    if (newMarkdown !== markdown) {
-      onMarkdownChange(newMarkdown);
-      showToast('已清空所有分页/压缩标记', 'info');
-    } else {
-      showToast('没有发现可清除的标记', 'info');
+    if (!textarea) {
+      onMarkdownChange(markdown ? `${markdown}\n\n${marker}\n\n` : `${marker}\n`);
+      setActiveBanner(banner);
+      return;
     }
-    setActiveOverlay(null);
+
+    const start = textarea.selectionStart ?? markdown.length;
+    const end = textarea.selectionEnd ?? markdown.length;
+    const before = markdown.substring(0, start);
+    const after = markdown.substring(end);
+    const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+    const suffix = after.length > 0 && !after.startsWith('\n') ? '\n' : '';
+    const insertion = `${prefix}${marker}${suffix}`;
+
+    const nextValue = before + insertion + after;
+    const nextCursorPos = before.length + insertion.length;
+
+    onMarkdownChange(nextValue);
+    setActiveBanner(banner);
+
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
   };
 
-  const closeOverlay = () => {
-    setActiveOverlay(null);
+  const confirmClearMarkers = () => {
+    const cleaned = markdown.replace(/\n?(>>--->>|<<---<<)\n?/g, '\n');
+    if (cleaned !== markdown) {
+      onMarkdownChange(cleaned.trim());
+      showToast('已清除所有分页与压缩标记', 'info');
+    } else {
+      showToast('正文中没有分页或压缩标记', 'info');
+    }
+    setActiveBanner(null);
   };
+
+  const charCount = markdown.trim().length;
+  const hasMarkers = />>--->>|<<---<</.test(markdown);
 
   return (
-    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2">
-      
-      {/* Overlay Tip / Confirmation */}
-      {activeOverlay && (
-        <div className="mb-2 px-4 py-3 bg-white/90 backdrop-blur-xl border border-gray-200/60 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.12)] animate-in fade-in slide-in-from-bottom-2 duration-300 max-w-[320px] text-center">
-          {activeOverlay === 'page-break' && (
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-gray-700 leading-relaxed">
-                <span className="font-bold text-indigo-600">&gt;&gt;---&gt;&gt;</span> 会强制换页。
-                <br/>在此处之后的内容将出现在新的一页中。
-              </p>
-              <button 
-                onClick={closeOverlay}
-                className="self-center mt-1 px-6 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-full transition-colors flex items-center gap-2"
-              >
-                <span>OK</span>
-                <span className="opacity-60 text-[10px] tabular-nums font-mono">{countdown}s</span>
-              </button>
-            </div>
+    <div className="shrink-0 border-t border-[#dfe3e8] bg-[#f8f9fa] z-20">
+      {/* Inline Non-Overlapping Tip or Confirmation Banner */}
+      {activeBanner && (
+        <div className="px-3.5 py-2 bg-[#f2ebe0] border-b border-[#e5dfd5] flex items-center justify-between gap-3 text-xs text-[#2b2118]">
+          {activeBanner === 'page-break' && (
+            <p className="leading-snug">
+              已插入 <code className="font-bold text-[#a63422]">&gt;&gt;---&gt;&gt;</code>，其后内容将强制开启新的一页。
+            </p>
           )}
-          
-          {activeOverlay === 'compress' && (
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-gray-700 leading-relaxed">
-                <span className="font-bold text-indigo-600">&lt;&lt;---&lt;&lt;</span> 会检测上一个分页符，
-                <br/>并将两者之间的所有内容强制缩放到一页。
-              </p>
-              <button 
-                onClick={closeOverlay}
-                className="self-center mt-1 px-6 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-full transition-colors flex items-center gap-2"
-              >
-                <span>OK</span>
-                <span className="opacity-60 text-[10px] tabular-nums font-mono">{countdown}s</span>
-              </button>
-            </div>
+          {activeBanner === 'compress' && (
+            <p className="leading-snug">
+              已插入 <code className="font-bold text-[#a63422]">&lt;&lt;---&lt;&lt;</code>，将把上一分页符至此的内容缩放到同一页。
+            </p>
           )}
-
-          {activeOverlay === 'clear' && (
-            <div className="flex flex-col gap-3">
-              <p className="text-sm font-medium text-gray-800">
-                确定要清除所有的分页与压缩标记吗？
-              </p>
-              <div className="flex items-center justify-center gap-3">
-                <button 
-                  onClick={closeOverlay}
-                  className="px-4 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-600 text-xs font-bold rounded-full transition-colors"
+          {activeBanner === 'clear-markers' && (
+            <div className="flex items-center justify-between w-full gap-2">
+              <span className="font-medium">清除文中全部分页与压缩标记？</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveBanner(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-[#d6cfc3] text-[#44403c] font-medium"
                 >
                   取消
                 </button>
-                <button 
-                  onClick={confirmClear}
-                  className="px-4 py-1.5 bg-red-500 hover:bg-red-600 text-white text-xs font-bold rounded-full transition-colors"
+                <button
+                  type="button"
+                  onClick={confirmClearMarkers}
+                  className="px-2.5 py-1 rounded-lg bg-[#a63422] text-white font-semibold"
                 >
                   确认清除
                 </button>
               </div>
             </div>
           )}
+          {activeBanner === 'clear-all' && (
+            <div className="flex items-center justify-between w-full gap-2">
+              <span className="font-medium">清空编辑器中的全部文字？</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveBanner(null)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-[#d6cfc3] text-[#44403c] font-medium"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onConfirmClearAll();
+                    setActiveBanner(null);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#a63422] text-white font-semibold"
+                >
+                  确认清空
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(activeBanner === 'page-break' || activeBanner === 'compress') && (
+            <button
+              type="button"
+              onClick={() => setActiveBanner(null)}
+              className="p-1 text-[#57534e] hover:text-[#1c1917] rounded-md shrink-0"
+              aria-label="关闭提示"
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       )}
 
-      {/* Main Toolbar */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-white/80 backdrop-blur-xl border border-gray-200/50 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.08)]">
-        
-        {/* Smart Format Section */}
-        {isFormatVisible && (
-          <>
+      {/* Docked Editor Action Strip */}
+      <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
+        {/* Left: AI Prompt Assistant + Conditional Undo / Sample */}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenPromptAssistant}
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#a63422]/10 hover:bg-[#a63422]/15 text-[#8f2919] text-xs font-semibold transition-colors shrink-0"
+            title="复制排版指令 + 原文给任意 AI，再将 Markdown 粘回"
+          >
+            <Sparkles size={14} />
+            <span>AI 排版 Prompt</span>
+          </button>
+
+          {canUndoAI && (
             <button
-              onClick={isFormatted ? handleUndoFormat : handleFormat}
-              disabled={isLoading}
-              className={`
-                flex items-center gap-2 h-9 px-4 rounded-xl transition-all active:scale-95 disabled:opacity-50
-                ${isFormatted 
-                  ? 'bg-green-50 text-green-700 hover:bg-green-100' 
-                  : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                }
-              `}
-              title={isFormatted ? '撤销格式化' : '智能格式化'}
+              type="button"
+              onClick={onUndoAI}
+              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition-colors shrink-0"
+              title="撤销上次 AI 排版替换"
             >
-              {isLoading ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : isFormatted ? (
-                <Undo2 size={16} />
-              ) : (
-                <Sparkles size={16} />
-              )}
-              <span className="text-xs font-bold tracking-tight">
-                {isLoading ? '处理中' : isFormatted ? '撤销' : '智能格式化'}
-              </span>
+              <Undo2 size={14} />
+              <span>撤销</span>
             </button>
-            
-            <div className="w-px h-4 bg-gray-200 mx-1" />
-          </>
-        )}
-
-        {/* Pagination Markers */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => insertMarker('>>--->>', '分页符', 'page-break')}
-            className={`flex items-center justify-center w-9 h-9 rounded-xl transition-all active:scale-90 ${activeOverlay === 'page-break' ? 'bg-indigo-100 text-indigo-600' : 'text-gray-500 hover:text-indigo-600 hover:bg-indigo-50'}`}
-            title="插入分页符 (>>--->>)"
-          >
-            <Scissors size={18} />
-          </button>
-          
-          <button
-            onClick={() => insertMarker('<<---<<', '压缩符', 'compress')}
-            className={`flex items-center justify-center w-9 h-9 rounded-xl transition-all active:scale-90 ${activeOverlay === 'compress' ? 'bg-indigo-100 text-indigo-600' : 'text-gray-500 hover:text-indigo-600 hover:bg-indigo-50'}`}
-            title="插入压缩符 (<<---<<)"
-          >
-            <Shrink size={18} />
-          </button>
+          )}
 
           <button
-            onClick={handleClearRequest}
-            className={`flex items-center justify-center w-9 h-9 rounded-xl transition-all active:scale-90 ${activeOverlay === 'clear' ? 'bg-red-100 text-red-600' : 'text-gray-500 hover:text-red-600 hover:bg-red-50'}`}
-            title="清空标记"
+            type="button"
+            onClick={onLoadSample}
+            className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg bg-white border border-[#e5dfd5] hover:border-[#c8bfb0] text-[#44403c] text-xs font-medium transition-colors shrink-0"
+            title="加载完整排版示例文档"
           >
-            <RotateCcw size={18} />
+            <BookOpen size={14} />
+            <span>示例</span>
           </button>
+        </div>
+
+        {/* Right: Mode-Scoped Pagination Markers + Char Count + Subtle Clear */}
+        <div className="flex items-center gap-1 shrink-0">
+          {previewMode === 'xh' && (
+            <>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertMarker('>>--->>', 'page-break')}
+                className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs font-medium transition-colors ${
+                  activeBanner === 'page-break'
+                    ? 'bg-[#a63422]/12 text-[#8f2919]'
+                    : 'text-[#44403c] hover:bg-[#efeae1]'
+                }`}
+                title="插入强制分页符 (>>--->>)"
+              >
+                <Scissors size={14} />
+                <span className="hidden sm:inline">分页符</span>
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertMarker('<<---<<', 'compress')}
+                className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs font-medium transition-colors ${
+                  activeBanner === 'compress'
+                    ? 'bg-[#a63422]/12 text-[#8f2919]'
+                    : 'text-[#44403c] hover:bg-[#efeae1]'
+                }`}
+                title="插入同页压缩符 (<<---<<)"
+              >
+                <Shrink size={14} />
+                <span className="hidden sm:inline">压缩符</span>
+              </button>
+
+              {hasMarkers && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setActiveBanner('clear-markers')}
+                  className="flex items-center justify-center w-9 h-9 rounded-lg text-[#57534e] hover:bg-[#efeae1] hover:text-[#a63422] transition-colors"
+                  title="清空分页与压缩标记"
+                  aria-label="清空分页与压缩标记"
+                >
+                  <RotateCcw size={14} />
+                </button>
+              )}
+            </>
+          )}
+
+          <span className="text-xs text-[#57534e] tabular-nums px-1.5 hidden sm:inline">
+            {charCount.toLocaleString()} 字
+          </span>
+
+          {charCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveBanner(activeBanner === 'clear-all' ? null : 'clear-all')}
+              className={`flex items-center justify-center w-9 h-9 rounded-lg transition-colors ${
+                activeBanner === 'clear-all'
+                  ? 'bg-[#a63422]/12 text-[#a63422]'
+                  : 'text-[#57534e] hover:bg-[#efeae1] hover:text-[#a63422]'
+              }`}
+              title="清空正文"
+              aria-label="清空正文"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
         </div>
       </div>
     </div>
