@@ -1,61 +1,73 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle, AlertCircle, X, Info } from 'lucide-react';
+import { CheckCircle2, AlertCircle, X, Info } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'info';
 
 interface ToastProps {
-    message: string;
-    type: ToastType;
-    onClose: () => void;
-    duration?: number;
+  message: string;
+  type: ToastType;
+  onClose: () => void;
+  duration?: number;
 }
 
-export const Toast: React.FC<ToastProps> = ({ message, type, onClose, duration = 3000 }) => {
-    const [isVisible, setIsVisible] = useState(false);
+export const Toast: React.FC<ToastProps> = ({
+  message,
+  type,
+  onClose,
+  duration = 2800,
+}) => {
+  const [isVisible, setIsVisible] = useState(false);
 
-    useEffect(() => {
-        // Trigger entrance animation
-        setIsVisible(true);
+  useEffect(() => {
+    const enterTimer = requestAnimationFrame(() => setIsVisible(true));
+    let exitDoneTimer: ReturnType<typeof setTimeout> | null = null;
 
-        const timer = setTimeout(() => {
-            setIsVisible(false);
-            // Wait for exit animation to finish before unmounting
-            setTimeout(onClose, 300);
-        }, duration);
+    const dismissTimer = setTimeout(() => {
+      setIsVisible(false);
+      exitDoneTimer = setTimeout(onClose, 240);
+    }, duration);
 
-        return () => clearTimeout(timer);
-    }, [duration, onClose]);
-
-    const getIcon = () => {
-        switch (type) {
-            case 'success': return <CheckCircle size={18} className="text-green-500" />;
-            case 'error': return <AlertCircle size={18} className="text-red-500" />;
-            case 'info': return <Info size={18} className="text-blue-500" />;
-        }
+    return () => {
+      cancelAnimationFrame(enterTimer);
+      clearTimeout(dismissTimer);
+      if (exitDoneTimer) clearTimeout(exitDoneTimer);
     };
+  }, [duration, onClose]);
 
-    const getStyles = () => {
-        const base = "fixed top-6 left-1/2 transform -translate-x-1/2 z-[100] flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border backdrop-blur-md transition-all duration-300 ease-out";
-        const visibility = isVisible
-            ? "translate-y-0 opacity-100 scale-100"
-            : "-translate-y-4 opacity-0 scale-95";
+  const getIcon = () => {
+    switch (type) {
+      case 'success':
+        return <CheckCircle2 size={16} className="text-emerald-700 shrink-0" />;
+      case 'error':
+        return <AlertCircle size={16} className="text-[#a63422] shrink-0" />;
+      case 'info':
+        return <Info size={16} className="text-[#1e4e68] shrink-0" />;
+    }
+  };
 
-        // Elegant light/dark mode compatible styling
-        const colors = "bg-white/90 dark:bg-slate-800/90 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200";
-
-        return `${base} ${visibility} ${colors}`;
-    };
-
-    return (
-        <div className={getStyles()}>
-            {getIcon()}
-            <span className="text-sm font-medium">{message}</span>
-            <button
-                onClick={() => { setIsVisible(false); setTimeout(onClose, 300); }}
-                className="ml-2 p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition-colors"
-            >
-                <X size={14} className="text-slate-400" />
-            </button>
-        </div>
-    );
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`fixed top-3.5 left-1/2 -translate-x-1/2 z-[100] max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-[0_12px_28px_-8px_rgba(28,25,23,0.2)] border transition-all duration-200 ease-out bg-white border-[#e5dfd5] text-[#1c1917] ${
+        isVisible
+          ? 'translate-y-0 opacity-100 scale-100'
+          : '-translate-y-2 opacity-0 scale-95 pointer-events-none'
+      }`}
+    >
+      {getIcon()}
+      <span className="text-xs sm:text-sm font-medium leading-snug">{message}</span>
+      <button
+        type="button"
+        onClick={() => {
+          setIsVisible(false);
+          setTimeout(onClose, 200);
+        }}
+        className="ml-1 p-1 hover:bg-[#f5f2ec] rounded-full transition-colors shrink-0"
+        aria-label="关闭提示"
+      >
+        <X size={13} className="text-[#57534e]" />
+      </button>
+    </div>
+  );
 };

@@ -1,25 +1,29 @@
-// Viewport height management for mobile devices
-// Handles dynamic height changes when keyboard appears/disappears
+// Lightweight viewport monitoring for mobile virtual keyboard detection
 
 export interface ViewportState {
   height: number;
   width: number;
   offsetTop: number;
   offsetLeft: number;
+  isKeyboardOpen: boolean;
 }
 
 class ViewportService {
   private static instance: ViewportService;
+  private baselineHeight: number = typeof window !== 'undefined' ? window.innerHeight : 0;
   private currentState: ViewportState = {
-    height: window.visualViewport ? window.visualViewport.height : window.innerHeight,
-    width: window.visualViewport ? window.visualViewport.width : window.innerWidth,
-    offsetTop: window.visualViewport ? window.visualViewport.offsetTop : 0,
-    offsetLeft: window.visualViewport ? window.visualViewport.offsetLeft : 0,
+    height: typeof window !== 'undefined' ? (window.visualViewport?.height ?? window.innerHeight) : 0,
+    width: typeof window !== 'undefined' ? (window.visualViewport?.width ?? window.innerWidth) : 0,
+    offsetTop: typeof window !== 'undefined' ? (window.visualViewport?.offsetTop ?? 0) : 0,
+    offsetLeft: typeof window !== 'undefined' ? (window.visualViewport?.offsetLeft ?? 0) : 0,
+    isKeyboardOpen: false,
   };
   private listeners: ((state: ViewportState) => void)[] = [];
 
   private constructor() {
-    this.init();
+    if (typeof window !== 'undefined') {
+      this.init();
+    }
   }
 
   static getInstance(): ViewportService {
@@ -30,40 +34,66 @@ class ViewportService {
   }
 
   private init() {
+    let rafId: number | null = null;
+
     const updateState = () => {
-      if (window.visualViewport) {
-        this.currentState = {
-          height: window.visualViewport.height,
-          width: window.visualViewport.width,
-          offsetTop: window.visualViewport.offsetTop,
-          offsetLeft: window.visualViewport.offsetLeft,
-        };
-      } else {
-        this.currentState = {
-          height: window.innerHeight,
-          width: window.innerWidth,
-          offsetTop: 0,
-          offsetLeft: 0,
-        };
+      rafId = null;
+      const vv = window.visualViewport;
+      const height = vv ? vv.height : window.innerHeight;
+      const width = vv ? vv.width : window.innerWidth;
+      const offsetTop = vv ? vv.offsetTop : 0;
+      const offsetLeft = vv ? vv.offsetLeft : 0;
+
+      // Refresh baseline when orientation changes or viewport grows taller
+      if (height > this.baselineHeight || Math.abs(width - this.currentState.width) > 100) {
+        this.baselineHeight = Math.max(window.innerHeight, height);
       }
+
+      const isMobileWidth = width < 768;
+      const heightDelta = this.baselineHeight - height;
+      const isKeyboardOpen = isMobileWidth && heightDelta > 150;
+
+      const prev = this.currentState;
+      if (
+        Math.abs(prev.height - height) < 1 &&
+        Math.abs(prev.width - width) < 1 &&
+        prev.isKeyboardOpen === isKeyboardOpen
+      ) {
+        return;
+      }
+
+      this.currentState = {
+        height,
+        width,
+        offsetTop,
+        offsetLeft,
+        isKeyboardOpen,
+      };
       this.notifyListeners();
     };
 
-    // Use visualViewport API
+    const scheduleUpdate = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateState);
+      }
+    };
+
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', updateState);
-      window.visualViewport.addEventListener('scroll', updateState);
+      window.visualViewport.addEventListener('resize', scheduleUpdate);
     }
-    
-    window.addEventListener('resize', updateState);
-    window.addEventListener('scroll', updateState); // Window scroll also matters
-    
-    // Initial check
+    window.addEventListener('resize', scheduleUpdate);
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => {
+        this.baselineHeight = window.innerHeight;
+        scheduleUpdate();
+      }, 250);
+    });
+
     updateState();
   }
 
   private notifyListeners() {
-    this.listeners.forEach(listener => listener(this.currentState));
+    this.listeners.forEach((listener) => listener(this.currentState));
   }
 
   getState(): ViewportState {

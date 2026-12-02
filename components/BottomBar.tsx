@@ -1,66 +1,68 @@
 import React from 'react';
-import { PenLine, Eye, Download, Trash2 } from 'lucide-react';
+import { PenLine, Eye, Download, Loader2 } from 'lucide-react';
+import { PreviewMode, ExportAction } from '../types';
 
 interface BottomBarProps {
   activeTab: 'editor' | 'preview';
   onTabChange: (tab: 'editor' | 'preview') => void;
-  onExport: () => void;
-  onClearContent?: () => void;
+  onPrimaryExport: () => void;
+  previewMode: PreviewMode;
+  exportingAction: ExportAction;
 }
 
-export const BottomBar: React.FC<BottomBarProps> = ({ activeTab, onTabChange, onExport, onClearContent }) => {
+export const BottomBar: React.FC<BottomBarProps> = ({
+  activeTab,
+  onTabChange,
+  onPrimaryExport,
+  previewMode,
+  exportingAction,
+}) => {
+  const isBusy = exportingAction !== null;
+
   return (
-    <div className="md:hidden w-full bg-white px-4 py-2 pb-safe z-50 flex items-center justify-between border-t border-gray-100 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
-      {/* Tab Switcher */}
-      <div className="flex bg-gray-100 p-1 rounded-full border border-gray-200">
+    <nav
+      aria-label="移动端底部导航"
+      className="md:hidden shrink-0 w-full bg-white px-3 pt-2 pb-safe z-30 flex items-center justify-between gap-2 border-t border-[#e5dfd5]"
+    >
+      {/* Distilled 2-Tab Switcher (>= 44px touch targets) */}
+      <div className="flex bg-[#eef0f3] p-1 rounded-xl border border-[#dfe3e8]">
         <button
+          type="button"
           onClick={() => onTabChange('editor')}
-          className={`
-            flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all
-            ${activeTab === 'editor'
-              ? 'bg-white text-blue-600 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700'}
-          `}
+          className={`flex items-center gap-1.5 h-10 px-4 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'editor'
+              ? 'bg-white text-[#1c1917] shadow-sm'
+              : 'text-[#44403c]'
+          }`}
         >
-          <PenLine size={16} />
+          <PenLine size={15} />
           <span>编辑</span>
         </button>
         <button
+          type="button"
           onClick={() => onTabChange('preview')}
-          className={`
-            flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all
-            ${activeTab === 'preview'
-              ? 'bg-white text-blue-600 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700'}
-          `}
+          className={`flex items-center gap-1.5 h-10 px-4 rounded-lg text-xs font-semibold transition-colors ${
+            activeTab === 'preview'
+              ? 'bg-white text-[#1c1917] shadow-sm'
+              : 'text-[#44403c]'
+          }`}
         >
-          <Eye size={16} />
+          <Eye size={15} />
           <span>预览</span>
         </button>
       </div>
 
-      {/* Action Buttons */}
-      <div className="flex items-center gap-2">
-        {/* Clear Content Button */}
-        {onClearContent && (
-          <button
-            onClick={onClearContent}
-            className="flex items-center justify-center w-10 h-10 bg-red-100 text-red-600 rounded-full shadow-lg active:scale-95 transition-transform"
-            title="Clear Content"
-          >
-            <Trash2 size={18} />
-          </button>
-        )}
-
-        {/* Export Action */}
-        <button
-          onClick={onExport}
-          className="flex items-center justify-center w-10 h-10 bg-slate-900 text-white rounded-full shadow-lg active:scale-95 transition-transform"
-          title="Export Image"
-        >
-          <Download size={20} />
-        </button>
-      </div>
-    </div>
+      {/* Mode-Aware Primary CTA */}
+      <button
+        type="button"
+        disabled={isBusy}
+        onClick={onPrimaryExport}
+        className="flex items-center gap-1.5 h-11 px-4 bg-[#1c1917] active:bg-[#2e2925] disabled:opacity-60 text-[#faf8f4] text-xs font-semibold rounded-xl transition-colors"
+        title={previewMode === 'xh' ? '导出分页卡片 ZIP' : '导出高清长图'}
+      >
+        {isBusy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+        <span>{previewMode === 'xh' ? '导出分页' : '导出长图'}</span>
+      </button>
+    </nav>
   );
 };
