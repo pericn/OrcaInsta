@@ -149,13 +149,16 @@ function migrateData(oldData: any): StoredData {
 
 export class StorageService {
   private static debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  private static readonly SAVE_DELAY = 400;
+  private static cachedData: StoredData | null = null;
+  private static readonly SAVE_DELAY = 600;
 
   static loadData(): StoredData | null {
     try {
       const stored = safeLocalStorage.get(STORAGE_KEY);
       if (!stored) return null;
-      return migrateData(JSON.parse(stored));
+      const migrated = migrateData(JSON.parse(stored));
+      this.cachedData = migrated;
+      return migrated;
     } catch (error) {
       console.warn('Failed to load stored data:', error);
       return null;
@@ -164,12 +167,13 @@ export class StorageService {
 
   static saveData(data: Partial<StoredData>): boolean {
     try {
-      const currentData = this.loadData() || createDefaultData();
+      const currentData = this.cachedData || this.loadData() || createDefaultData();
       const updatedData: StoredData = {
         ...currentData,
         ...data,
         timestamp: Date.now(),
       };
+      this.cachedData = updatedData;
       return safeLocalStorage.set(STORAGE_KEY, JSON.stringify(updatedData));
     } catch (error) {
       console.warn('Failed to save data:', error);
@@ -177,12 +181,15 @@ export class StorageService {
     }
   }
 
-  static autoSave(data: Partial<StoredData>): void {
+  static autoSave(data: Partial<StoredData>, onError?: () => void): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
     }
     this.debounceTimer = setTimeout(() => {
-      this.saveData(data);
+      const ok = this.saveData(data);
+      if (!ok && onError) {
+        onError();
+      }
     }, this.SAVE_DELAY);
   }
 
@@ -194,6 +201,7 @@ export class StorageService {
   }
 
   static clearData(): boolean {
+    this.cachedData = null;
     return safeLocalStorage.remove(STORAGE_KEY);
   }
 }

@@ -1,50 +1,59 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Download,
-  ChevronDown,
-  ChevronUp,
+  MoreHorizontal,
+  X,
   Copy,
   FileText,
   Image as ImageIcon,
   Grid,
   Presentation,
   FileStack,
+  Sparkles,
+  BookOpen,
+  Smartphone,
   Loader2,
 } from 'lucide-react';
 import { PreviewMode, ExportAction } from '../types';
 
 interface ToolbarProps {
-  onExportLong: () => void;
+  onExportImage: () => void;
   onCopy: () => void;
   onPDF: () => void;
-  onXiaohongshu: () => void;
   previewMode: PreviewMode;
   setPreviewMode: (mode: PreviewMode) => void;
   exportingAction: ExportAction;
+  onOpenAIFormatting: () => void;
+  onLoadSample: () => void;
+  onOpenInstallGuide: () => void;
+  isStandalone?: boolean;
 }
 
 const Toolbar: React.FC<ToolbarProps> = ({
-  onExportLong,
+  onExportImage,
   onCopy,
   onPDF,
-  onXiaohongshu,
   previewMode,
   setPreviewMode,
   exportingAction,
+  onOpenAIFormatting,
+  onLoadSample,
+  onOpenInstallGuide,
+  isStandalone = false,
 }) => {
-  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!isExportMenuOpen) return;
+    if (!isMenuOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsExportMenuOpen(false);
+        setIsMenuOpen(false);
       }
     };
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setIsExportMenuOpen(false);
+      if (event.key === 'Escape') setIsMenuOpen(false);
     };
 
     document.addEventListener('mousedown', handleClickOutside);
@@ -53,160 +62,220 @@ const Toolbar: React.FC<ToolbarProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isExportMenuOpen]);
+  }, [isMenuOpen]);
 
   const isBusy = exportingAction !== null;
 
   return (
-    <header className="relative h-14 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 bg-white border-b border-[#e5dfd5] z-40 select-none">
-      {/* 1. Identity */}
-      <div className="flex items-center gap-2 shrink-0">
-        <img src="/logo.png" alt="OrcaInsta" className="w-7 h-7 sm:w-8 sm:h-8 object-contain" />
-        <span className="hidden sm:inline text-base font-bold tracking-tight text-[#1c1917]">
-          OrcaInsta
-        </span>
-      </div>
-
-      {/* 2. Output Mode Switcher */}
-      <div className="flex items-center bg-[#eef0f3] p-1 rounded-xl border border-[#dfe3e8] shrink-0">
-        <button
-          type="button"
-          onClick={() => setPreviewMode('long')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-            previewMode === 'long'
-              ? 'bg-white shadow-sm text-[#1c1917]'
-              : 'text-[#44403c] hover:text-[#1c1917]'
-          }`}
-          title="长图模式"
-        >
-          <Presentation size={14} />
-          <span>长图</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setPreviewMode('xh')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-            previewMode === 'xh'
-              ? 'bg-white shadow-sm text-[#a63422]'
-              : 'text-[#44403c] hover:text-[#1c1917]'
-          }`}
-          title="小红书 3:4 分页模式"
-        >
-          <FileStack size={14} />
-          <span>分页</span>
-        </button>
-      </div>
-
-      {/* 3. Primary Export Action */}
-      <div className="relative shrink-0" ref={menuRef}>
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={() => setIsExportMenuOpen((prev) => !prev)}
-          className="flex items-center gap-1.5 h-9 px-3.5 sm:px-4 text-xs font-semibold text-[#faf8f4] bg-[#1c1917] hover:bg-[#2e2925] disabled:opacity-60 rounded-xl transition-colors"
-          title="导出作品"
-          aria-expanded={isExportMenuOpen}
-          aria-haspopup="menu"
-        >
-          {isBusy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-          <span>{isBusy ? '导出中' : '导出'}</span>
-          {isExportMenuOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        </button>
-
-        {isExportMenuOpen && (
-          <div
-            role="menu"
-            className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-[0_14px_34px_-10px_rgba(28,25,23,0.2)] border border-[#e5dfd5] overflow-hidden z-50 py-1.5"
+    <header className="relative shrink-0 bg-white pt-safe border-b border-[#ebe6dd] z-40 select-none">
+      <div className="h-12 sm:h-14 flex items-center justify-between gap-2 px-3.5 sm:px-5">
+        {/* Left: Clean Brand Identity + Subtle Mode Indicator */}
+        <div className="flex items-center gap-2 min-w-0">
+          <img
+            src="/logo.png"
+            alt="OrcaInsta"
+            className="w-6 h-6 sm:w-7 sm:h-7 object-contain shrink-0"
+          />
+          <span className="text-sm sm:text-base font-bold tracking-tight text-[#1c1917] truncate">
+            OrcaInsta
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsMenuOpen((prev) => !prev)}
+            className={`px-2 py-0.5 rounded-full text-[11px] font-medium transition-colors shrink-0 ${
+              previewMode === 'xh'
+                ? 'bg-[#a63422]/10 text-[#a63422]'
+                : 'bg-[#f3f0ea] text-[#57534e]'
+            }`}
+            title="点击打开菜单切换模式"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsExportMenuOpen(false);
-                onExportLong();
-              }}
-              className="w-full text-left px-3.5 py-2.5 text-sm text-[#1c1917] hover:bg-[#faf8f4] flex items-center gap-3 transition-colors"
+            {previewMode === 'xh' ? '3:4 分页' : '长图'}
+          </button>
+        </div>
+
+        {/* Right: Single Unified "···" Menu Button (Mode + Export + AI + Sample) */}
+        <div className="relative shrink-0" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setIsMenuOpen((prev) => !prev)}
+            className={`flex items-center justify-center gap-1.5 h-9 min-w-[2.25rem] px-1.5 rounded-xl transition-colors ${
+              isBusy
+                ? 'text-[#1c1917]'
+                : isMenuOpen
+                  ? 'text-[#1c1917] opacity-80'
+                  : 'text-[#1c1917] active:opacity-50'
+            }`}
+            title="菜单与导出"
+            aria-label="打开菜单"
+            aria-expanded={isMenuOpen}
+            aria-haspopup="menu"
+          >
+            {isBusy ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                <span className="text-xs font-semibold">导出中</span>
+              </>
+            ) : isMenuOpen ? (
+              <X size={20} strokeWidth={2} />
+            ) : (
+              <MoreHorizontal size={22} strokeWidth={2} />
+            )}
+          </button>
+
+          {isMenuOpen && (
+            <div
+              role="menu"
+              className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-[0_18px_44px_-10px_rgba(28,25,23,0.24)] border border-[#e5dfd5] overflow-hidden z-50 p-2.5 space-y-2.5"
             >
-              <div className="bg-[#f5f2ec] p-2 rounded-lg text-[#1e4e68] shrink-0">
-                <ImageIcon size={16} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-xs text-[#1c1917] flex items-center gap-1.5">
-                  <span>导出长图</span>
-                  {previewMode === 'long' && (
-                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#f5f2ec] text-[#1e4e68] font-semibold">
-                      当前
-                    </span>
-                  )}
+              {/* 1. Output Mode Switcher */}
+              <div>
+                <div className="text-[11px] font-semibold text-[#78716c] px-1 mb-1.5">
+                  排版模式
                 </div>
-                <div className="text-[11px] text-[#57534e]">1080px 宽高清 PNG</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsExportMenuOpen(false);
-                onXiaohongshu();
-              }}
-              className="w-full text-left px-3.5 py-2.5 text-sm text-[#1c1917] hover:bg-[#faf8f4] flex items-center gap-3 transition-colors"
-            >
-              <div className="bg-[#a63422]/10 p-2 rounded-lg text-[#a63422] shrink-0">
-                <Grid size={16} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-xs text-[#1c1917] flex items-center gap-1.5">
-                  <span>导出分页图片</span>
-                  {previewMode === 'xh' && (
-                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#a63422]/10 text-[#a63422] font-semibold">
-                      当前
-                    </span>
-                  )}
+                <div className="grid grid-cols-2 gap-1 bg-[#f3f0ea] p-1 rounded-xl">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={previewMode === 'long'}
+                    onClick={() => {
+                      setPreviewMode('long');
+                      setIsMenuOpen(false);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition-colors ${
+                      previewMode === 'long'
+                        ? 'bg-white text-[#1c1917] shadow-sm'
+                        : 'text-[#57534e] hover:text-[#1c1917]'
+                    }`}
+                  >
+                    <Presentation size={14} />
+                    <span>长图模式</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={previewMode === 'xh'}
+                    onClick={() => {
+                      setPreviewMode('xh');
+                      setIsMenuOpen(false);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 h-8 rounded-lg text-xs font-semibold transition-colors ${
+                      previewMode === 'xh'
+                        ? 'bg-white text-[#a63422] shadow-sm'
+                        : 'text-[#57534e] hover:text-[#1c1917]'
+                    }`}
+                  >
+                    <FileStack size={14} />
+                    <span>分页模式</span>
+                  </button>
                 </div>
-                <div className="text-[11px] text-[#57534e]">3:4 卡片打包下载 (ZIP)</div>
               </div>
-            </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsExportMenuOpen(false);
-                onCopy();
-              }}
-              className="w-full text-left px-3.5 py-2.5 text-sm text-[#1c1917] hover:bg-[#faf8f4] flex items-center gap-3 transition-colors"
-            >
-              <div className="bg-[#f5f2ec] p-2 rounded-lg text-[#44403c] shrink-0">
-                <Copy size={16} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-xs text-[#1c1917]">复制长图</div>
-                <div className="text-[11px] text-[#57534e]">写入系统剪贴板</div>
-              </div>
-            </button>
+              <div className="border-t border-[#f0ebe2]" />
 
-            <div className="my-1 border-t border-[#efeae1]" />
+              {/* 2. Export Actions inside Menu */}
+              <div>
+                <div className="text-[11px] font-semibold text-[#78716c] px-1 mb-1.5">
+                  导出作品
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onExportImage();
+                    }}
+                    className="col-span-2 flex items-center gap-2 px-2.5 py-2.5 rounded-xl text-left text-xs font-semibold bg-[#1c1917] text-[#faf8f4] hover:bg-[#2e2925] transition-colors disabled:opacity-50"
+                  >
+                    {previewMode === 'xh' ? <Grid size={14} /> : <ImageIcon size={14} />}
+                    <span>{previewMode === 'xh' ? '导出分页' : '导出长图'}</span>
+                  </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setIsExportMenuOpen(false);
-                onPDF();
-              }}
-              className="w-full text-left px-3.5 py-2.5 text-sm text-[#1c1917] hover:bg-[#faf8f4] flex items-center gap-3 transition-colors"
-            >
-              <div className="bg-[#f5f2ec] p-2 rounded-lg text-[#9a3d1d] shrink-0">
-                <FileText size={16} />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onCopy();
+                    }}
+                    className="flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs font-medium bg-[#faf8f4] text-[#44403c] border border-[#ebe5da] hover:bg-[#f2ede4] transition-colors disabled:opacity-50"
+                  >
+                    <Copy size={13} className="shrink-0" />
+                    <span className="truncate">复制长图</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onPDF();
+                    }}
+                    className="flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs font-medium bg-[#faf8f4] text-[#44403c] border border-[#ebe5da] hover:bg-[#f2ede4] transition-colors disabled:opacity-50"
+                  >
+                    <FileText size={13} className="shrink-0" />
+                    <span className="truncate">导出 PDF</span>
+                  </button>
+                </div>
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold text-xs text-[#1c1917]">导出 PDF</div>
-                <div className="text-[11px] text-[#57534e]">A4 纵向打印文档</div>
+
+              <div className="border-t border-[#f0ebe2]" />
+
+              {/* 3. Tools & Guide */}
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onOpenAIFormatting();
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#faf8f4] active:bg-[#f2ede4] flex items-center gap-2.5 transition-colors"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-[#a63422]/10 text-[#a63422] flex items-center justify-center shrink-0">
+                    <Sparkles size={14} />
+                  </div>
+                  <span className="text-xs font-semibold text-[#1c1917]">AI 排版</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onLoadSample();
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#faf8f4] active:bg-[#f2ede4] flex items-center gap-2.5 transition-colors"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-[#f5f2ec] text-[#44403c] flex items-center justify-center shrink-0">
+                    <BookOpen size={14} />
+                  </div>
+                  <span className="text-xs font-semibold text-[#1c1917]">示例文档</span>
+                </button>
+
+                {!isStandalone && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onOpenInstallGuide();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-[#faf8f4] active:bg-[#f2ede4] flex items-center gap-2.5 transition-colors"
+                  >
+                    <div className="w-7 h-7 rounded-lg bg-[#f5f2ec] text-[#57534e] flex items-center justify-center shrink-0">
+                      <Smartphone size={14} />
+                    </div>
+                    <span className="text-xs font-semibold text-[#1c1917]">添加到桌面</span>
+                  </button>
+                )}
               </div>
-            </button>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

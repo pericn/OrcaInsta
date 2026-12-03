@@ -82,7 +82,7 @@ export const PreviewStyleBar: React.FC<PreviewStyleBarProps> = ({
   const pageNumbersEnabled = typography.showPageNumbers !== false;
 
   return (
-    <div className="relative shrink-0 bg-[#f8f9fa] border-b border-[#dfe3e8] px-3 sm:px-5 py-2 flex items-center justify-between gap-2 z-30">
+    <div className="hidden md:flex relative shrink-0 bg-[#f8f9fa] border-b border-[#dfe3e8] px-3 sm:px-5 py-2 items-center justify-between gap-2 z-30">
       {/* Primary Visual Choice: 6 Editorial Ink & Paper Swatches */}
       <div
         role="radiogroup"

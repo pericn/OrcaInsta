@@ -18,6 +18,11 @@
   --font-mono-editor: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+html {
+  color-scheme: light;
+  background-color: #ffffff;
+}
+
 html,
 body,
 #root {
@@ -32,7 +37,7 @@ body {
   margin: 0;
   font-family: var(--font-ui);
   color: var(--studio-ink);
-  background-color: var(--studio-ground);
+  background-color: #ffffff;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -100,9 +105,24 @@ input:focus-visible {
   scrollbar-width: none;
 }
 
-/* Safe area helper preserving comfortable floor on non-notched screens */
+/* Safe area helpers for iOS Dynamic Island / Home Indicator */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* iOS 26 standalone Web App draws a subtle top scroll-edge blur skirt; give extra top cushion so title & icons stay razor-sharp */
+@media (display-mode: standalone) {
+  .pt-safe {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  }
+}
+
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+.bottom-safe-float {
+  bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,4 @@
-// Lightweight viewport monitoring for mobile virtual keyboard detection
+// Lightweight viewport monitoring for mobile virtual keyboard detection & accessory positioning
 
 export interface ViewportState {
   height: number;
@@ -51,12 +51,13 @@ class ViewportService {
 
       const isMobileWidth = width < 768;
       const heightDelta = this.baselineHeight - height;
-      const isKeyboardOpen = isMobileWidth && heightDelta > 150;
+      const isKeyboardOpen = isMobileWidth && heightDelta > 130;
 
       const prev = this.currentState;
       if (
         Math.abs(prev.height - height) < 1 &&
         Math.abs(prev.width - width) < 1 &&
+        Math.abs(prev.offsetTop - offsetTop) < 1 &&
         prev.isKeyboardOpen === isKeyboardOpen
       ) {
         return;
@@ -80,6 +81,7 @@ class ViewportService {
 
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', scheduleUpdate);
+      window.visualViewport.addEventListener('scroll', scheduleUpdate);
     }
     window.addEventListener('resize', scheduleUpdate);
     window.addEventListener('orientationchange', () => {

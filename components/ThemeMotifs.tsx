@@ -275,10 +275,11 @@ export const ThemeSheetBackdrop: React.FC<{
 export interface SteppedTrailItem {
   title: string;
   subtitle?: string;
+  subItems?: string[];
 }
 
 /**
- * Triggered by `>> - 标题 | 副标` (Double Blockquote + Unordered List):
+ * Triggered by `>> 1. 标题 | 副标` (Double Blockquote + Ordered List, supporting nested sub-lists):
  * Scales both outer margin (`blockGapEm`) and connector height (`trailConnectorEm`)
  * proportionally with font size and layout density!
  */
@@ -309,6 +310,11 @@ export const SteppedTrailBlock: React.FC<{
         const leftPct = offsets[cycleIdx];
         const nextLeftPct = idx < items.length - 1 ? offsets[(idx + 1) % offsets.length] : null;
         const movingRight = nextLeftPct !== null && nextLeftPct > leftPct;
+
+        // When wrapping from item 3 (42%) back to item 4 (0%), span symmetrically between 3 & 4
+        const returnLeftPct = nextLeftPct !== null ? nextLeftPct + 11 : 11;
+        const returnWidthPct =
+          nextLeftPct !== null ? Math.max(24, leftPct - nextLeftPct - 12) : 30;
 
         return (
           <div key={idx} className="relative">
@@ -357,6 +363,35 @@ export const SteppedTrailBlock: React.FC<{
                     {item.subtitle}
                   </div>
                 )}
+                {item.subItems && item.subItems.length > 0 && (
+                  <ul
+                    className="flex flex-col list-none p-0 m-0"
+                    style={{
+                      marginTop: '0.28em',
+                      gap: '0.22em',
+                      fontSize: '0.82em',
+                      lineHeight: 1.48,
+                      color: theme.inkColor,
+                    }}
+                  >
+                    {item.subItems.map((sub, subIdx) => (
+                      <li key={subIdx} className="flex items-start gap-[0.42em]">
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 rounded-full"
+                          style={{
+                            width: '0.28em',
+                            height: '0.28em',
+                            marginTop: '0.58em',
+                            backgroundColor: theme.secondaryAccent || theme.mutedColor,
+                            opacity: 0.78,
+                          }}
+                        />
+                        <span className="min-w-0 opacity-90">{sub}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
 
@@ -364,9 +399,9 @@ export const SteppedTrailBlock: React.FC<{
               <div
                 aria-hidden="true"
                 style={{
-                  marginLeft: movingRight ? `${leftPct + 3}%` : `${nextLeftPct + 4}%`,
-                  width: '21%',
-                  height: `${trailConnectorEm}em`,
+                  marginLeft: movingRight ? `${leftPct + 3}%` : `${returnLeftPct}%`,
+                  width: movingRight ? '21%' : `${returnWidthPct}%`,
+                  height: `${trailConnectorEm * (movingRight ? 1 : 1.12)}em`,
                   marginTop: '0.12em',
                   marginBottom: '0.12em',
                 }}
@@ -396,7 +431,7 @@ export const SteppedTrailBlock: React.FC<{
                     className="w-full h-full overflow-visible"
                   >
                     <path
-                      d="M 94 2 C 94 26, 62 35, 6 35"
+                      d="M 96 2 C 94 24, 48 30, 4 36"
                       stroke={trailStroke}
                       strokeOpacity="0.46"
                       strokeWidth="1.5"

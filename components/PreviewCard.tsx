@@ -1,11 +1,15 @@
 import React, { forwardRef, useMemo, useState, useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import { ThemeConfig, TypographyConfig, PreviewMode, FrameStyleChoice } from '../types';
 import { DENSITY_SPECS, FONT_SIZE_SPECS, DensitySpec } from '../constants';
 import { cleanCitations, insertSpaceInMarkdown } from '../services/textUtils';
-import { remarkEditorialTypography } from '../services/markdownPlugins';
+import {
+  remarkEditorialTypography,
+  formatEditorialHeadingText,
+} from '../services/markdownPlugins';
 import { VINTAGE_PAPER_GRAIN_DATA_URI } from '../services/paperTexture';
 import {
   CustomBulletMarker,
@@ -26,10 +30,9 @@ export const LONG_SPLIT_MAX_HEIGHT = 4000;
 export const XH_TARGET_WIDTH = 1080;
 export const XH_TARGET_HEIGHT = 1443;
 
-export function getLongCardCssWidth(fontSize: TypographyConfig['fontSize']): number {
-  if (fontSize === 'sm') return 468;
-  if (fontSize === 'base') return 504;
-  return 524;
+export interface LongCardLayout {
+  width: number;
+  padding: string;
 }
 
 export interface LongSplitRangePx {
@@ -42,7 +45,8 @@ interface PreviewCardProps {
   theme: ThemeConfig;
   typography: TypographyConfig;
   previewMode: PreviewMode;
-  exportMode?: boolean;
+  exportMode?: 'image' | 'pdf';
+  longCardLayout?: LongCardLayout;
   longSplitRangePx?: LongSplitRangePx;
   onRenderComplete?: () => void;
 }
@@ -135,7 +139,15 @@ function splitMarkdownBlocks(text: string): string[] {
 }
 
 function isHeadingBlock(block: string): boolean {
-  return /^#{1,4}\s+/.test(block.trim());
+  return /^#{1,6}\s+/.test(block.trim());
+}
+
+function isDividerBlock(block: string): boolean {
+  return /^(?:-{3,}|\*{3,}|_{3,})$/.test(block.trim());
+}
+
+function isHeadingOrDividerBlock(block: string): boolean {
+  return isHeadingBlock(block) || isDividerBlock(block);
 }
 
 function isH2Block(block: string): boolean {
@@ -199,27 +211,68 @@ function parseSteppedTrailFromHast(blockquoteNode: any): SteppedTrailItem[] | nu
   const innerEls = (innerBq.children || []).filter(
     (c: any) => c.type === 'element' || (c.type === 'text' && c.value?.trim())
   );
-  if (innerEls.length !== 1 || innerEls[0].tagName !== 'ul') return null;
+  if (innerEls.length !== 1 || innerEls[0].tagName !== 'ol') return null;
 
-  const ulNode = innerEls[0];
-  const liNodes = (ulNode.children || []).filter((c: any) => c.tagName === 'li');
+  const olNode = innerEls[0];
+  const liNodes = (olNode.children || []).filter((c: any) => c.tagName === 'li');
   if (liNodes.length === 0) return null;
 
   return liNodes.map((li: any) => {
-    const raw = extractHastText(li).trim();
+    const mainSegments: string[] = [];
+    const subItems: string[] = [];
+
+    const collectNestedSubList = (listNode: any) => {
+      const nestedLis = (listNode.children || []).filter((n: any) => n.tagName === 'li');
+      for (const nestedLi of nestedLis) {
+        const parts: string[] = [];
+        for (const subChild of nestedLi.children || []) {
+          if (subChild.type === 'element' && (subChild.tagName === 'ul' || subChild.tagName === 'ol')) {
+            collectNestedSubList(subChild);
+          } else {
+            const t = extractHastText(subChild).replace(/\s*\n+\s*/g, ' ').trim();
+            if (t) parts.push(t);
+          }
+        }
+        const combined = parts.join(' ').trim();
+        if (combined) subItems.push(combined);
+      }
+    };
+
+    for (const child of li.children || []) {
+      if (child.type === 'element' && (child.tagName === 'ul' || child.tagName === 'ol')) {
+        collectNestedSubList(child);
+      } else if (child.type === 'element' && child.tagName === 'p') {
+        const pText = extractHastText(child).trim();
+        if (pText) mainSegments.push(pText);
+      } else {
+        const txt = extractHastText(child);
+        if (txt.trim()) mainSegments.push(txt.trim());
+      }
+    }
+
+    const raw = mainSegments.join('\n').trim();
+    let title = raw;
+    let subtitle: string | undefined;
+
     if (raw.includes('|')) {
       const [head, ...rest] = raw.split('|');
-      return { title: head.trim(), subtitle: rest.join(' · ').trim() || undefined };
-    }
-    if (raw.includes('\n')) {
+      title = head.trim();
+      subtitle = rest.join(' · ').trim() || undefined;
+    } else if (raw.includes('\n')) {
       const [head, ...rest] = raw.split('\n');
-      return { title: head.trim(), subtitle: rest.join(' · ').trim() || undefined };
-    }
-    if (raw.includes(' — ')) {
+      title = head.trim();
+      subtitle = rest.map((s) => s.trim()).filter(Boolean).join(' · ') || undefined;
+    } else if (raw.includes(' — ')) {
       const [head, ...rest] = raw.split(' — ');
-      return { title: head.trim(), subtitle: rest.join(' — ').trim() || undefined };
+      title = head.trim();
+      subtitle = rest.join(' — ').trim() || undefined;
     }
-    return { title: raw };
+
+    return {
+      title,
+      subtitle,
+      subItems: subItems.length > 0 ? subItems : undefined,
+    };
   });
 }
 
@@ -333,10 +386,11 @@ const BotanicalHeroBanner: React.FC<{
           letterSpacing: '0.07em',
           lineHeight: 1.34,
           color: lightInk,
+          lineBreak: 'strict',
           textWrap: 'balance',
         }}
       >
-        {title}
+        {formatEditorialHeadingText(title)}
       </h1>
     </header>
   );
@@ -427,6 +481,7 @@ const EditorialMarkdownBody: React.FC<{
                 lineBreak: 'strict',
                 wordBreak: 'normal',
                 overflowWrap: 'break-word',
+                textWrap: 'pretty',
               }}
             >
               {children}
@@ -439,6 +494,8 @@ const EditorialMarkdownBody: React.FC<{
               fontWeight: 700,
               fontSynthesis: 'weight',
               WebkitTextStroke: needsSyntheticBoldHint ? '0.22px currentColor' : undefined,
+              lineBreak: 'strict',
+              textWrap: isCover ? 'balance' : 'wrap',
             };
 
             if (theme.id === 'indigo' && enableMotifs && !isCover) {
@@ -460,7 +517,6 @@ const EditorialMarkdownBody: React.FC<{
                       fontSize: `${h1Size}px`,
                       lineHeight: 1.28,
                       color: theme.headingColor,
-                      textWrap: 'balance',
                     }}
                   >
                     {children}
@@ -492,7 +548,6 @@ const EditorialMarkdownBody: React.FC<{
                       letterSpacing: '0.03em',
                       lineHeight: 1.28,
                       color: theme.headingColor,
-                      textWrap: 'balance',
                     }}
                   >
                     {children}
@@ -517,7 +572,6 @@ const EditorialMarkdownBody: React.FC<{
                   lineHeight: 1.3,
                   letterSpacing: usePrintDisplay ? '0.03em' : '-0.015em',
                   color: theme.headingColor,
-                  textWrap: 'balance',
                 }}
               >
                 {children}
@@ -533,6 +587,8 @@ const EditorialMarkdownBody: React.FC<{
               fontWeight: 700,
               fontSynthesis: 'weight',
               WebkitTextStroke: needsSyntheticBoldHint ? '0.18px currentColor' : undefined,
+              lineBreak: 'strict',
+              textWrap: 'wrap',
             };
 
             if (theme.id === 'orca' && enableMotifs) {
@@ -573,7 +629,6 @@ const EditorialMarkdownBody: React.FC<{
                       fontSize: `${h2Size}px`,
                       lineHeight: 1.4,
                       color: theme.headingColor,
-                      textWrap: 'balance',
                     }}
                   >
                     {children}
@@ -610,7 +665,6 @@ const EditorialMarkdownBody: React.FC<{
                     color: theme.headingColor,
                     background: `linear-gradient(to top, rgba(38, 67, 158, 0.14) 36%, transparent 36%)`,
                     padding: '0 0.2em 0.05em 0',
-                    textWrap: 'balance',
                   }}
                 >
                   {children}
@@ -630,7 +684,6 @@ const EditorialMarkdownBody: React.FC<{
                   letterSpacing: theme.id === 'botanical' || usePrintDisplay ? '0.03em' : '-0.01em',
                   lineHeight: 1.38,
                   color: theme.id === 'night-cold' ? theme.accentColor : theme.headingColor,
-                  textWrap: 'balance',
                 }}
               >
                 {children}
@@ -649,7 +702,8 @@ const EditorialMarkdownBody: React.FC<{
                 fontSynthesis: 'weight',
                 lineHeight: 1.44,
                 color: theme.headingColor,
-                textWrap: 'balance',
+                lineBreak: 'strict',
+                textWrap: 'wrap',
               }}
             >
               {children}
@@ -665,6 +719,8 @@ const EditorialMarkdownBody: React.FC<{
                 fontWeight: 600,
                 lineHeight: 1.48,
                 color: theme.headingColor,
+                lineBreak: 'strict',
+                textWrap: 'wrap',
               }}
             >
               {children}
@@ -730,18 +786,61 @@ const EditorialMarkdownBody: React.FC<{
             </mark>
           ),
 
-          a: ({ children, href }) => (
-            <a
-              href={href}
-              style={{
-                color: theme.isDark ? theme.accentColor : theme.headingColor,
-                textDecoration: 'underline',
-                textUnderlineOffset: '3px',
-              }}
-            >
-              {children}
-            </a>
-          ),
+          a: ({ children, href }) => {
+            const rawHref = typeof href === 'string' ? href.trim() : '';
+            const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(rawHref);
+            if (!isSafeHref) {
+              return (
+                <span
+                  style={{
+                    color: theme.isDark ? theme.accentColor : theme.headingColor,
+                    textDecoration: 'underline',
+                    textUnderlineOffset: '3px',
+                  }}
+                >
+                  {children}
+                </span>
+              );
+            }
+            return (
+              <a
+                href={rawHref}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                style={{
+                  color: theme.isDark ? theme.accentColor : theme.headingColor,
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                {children}
+              </a>
+            );
+          },
+
+          img: ({ src, alt }) => {
+            const rawSrc = typeof src === 'string' ? src.trim() : '';
+            const isSafeImgSrc =
+              /^(?:https?:\/\/|\/(?!\/))/i.test(rawSrc) ||
+              /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawSrc);
+            if (!isSafeImgSrc) return null;
+            return (
+              <img
+                src={rawSrc}
+                alt={alt || ''}
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                crossOrigin="anonymous"
+                style={{
+                  maxWidth: '100%',
+                  height: 'auto',
+                  display: 'block',
+                  margin: `0.4em auto ${paragraphGapEm}em`,
+                  borderRadius: theme.id === 'print' ? '4px' : '8px',
+                }}
+              />
+            );
+          },
 
           hr: () => (
             <ThemeDivider
@@ -793,6 +892,7 @@ const EditorialMarkdownBody: React.FC<{
                       style={{
                         marginBottom: idx === items.length - 1 ? 0 : `${listItemGapEm}em`,
                         lineBreak: 'strict',
+                        textWrap: 'pretty',
                       }}
                     >
                       {useStampBadge ? (
@@ -844,6 +944,7 @@ const EditorialMarkdownBody: React.FC<{
                 style={{
                   marginBottom: `${listItemGapEm}em`,
                   lineBreak: 'strict',
+                  textWrap: 'pretty',
                 }}
               >
                 <span
@@ -1211,18 +1312,20 @@ const PreviewCard = forwardRef<HTMLDivElement, PreviewCardProps>(
       theme,
       typography,
       previewMode,
-      exportMode = false,
+      exportMode,
+      longCardLayout,
       longSplitRangePx,
       onRenderComplete,
     },
     ref
   ) => {
-    if (longSplitRangePx) {
+    if (longSplitRangePx && longCardLayout) {
       return (
         <LongSplitExportView
           markdown={markdown}
           theme={theme}
           typography={typography}
+          longCardLayout={longCardLayout}
           splitRangePx={longSplitRangePx}
           onRenderComplete={onRenderComplete}
           ref={ref}
@@ -1236,6 +1339,7 @@ const PreviewCard = forwardRef<HTMLDivElement, PreviewCardProps>(
           theme={theme}
           typography={typography}
           exportMode={exportMode}
+          longCardLayout={longCardLayout}
           ref={ref}
         />
       );
@@ -1245,7 +1349,7 @@ const PreviewCard = forwardRef<HTMLDivElement, PreviewCardProps>(
         markdown={markdown}
         theme={theme}
         typography={typography}
-        exportMode={exportMode}
+        exportMode={Boolean(exportMode)}
         ref={ref}
         onRenderComplete={onRenderComplete}
       />
@@ -1256,8 +1360,13 @@ const PreviewCard = forwardRef<HTMLDivElement, PreviewCardProps>(
 /**
  * LONG MODE VIEW — Proportional card width & padding calibrated across all 12 fontSize × density combos
  */
-const LongModeView = forwardRef<HTMLDivElement, InternalViewProps>(
-  ({ markdown, theme, typography, exportMode = false }, ref) => {
+type LongModeViewProps = Pick<
+  PreviewCardProps,
+  'markdown' | 'theme' | 'typography' | 'exportMode' | 'longCardLayout'
+>;
+
+const LongModeView = forwardRef<HTMLDivElement, LongModeViewProps>(
+  ({ markdown, theme, typography, exportMode, longCardLayout }, ref) => {
     const cleanedMarkdown = useMemo(() => {
       let content = cleanCitations(markdown);
       content = insertSpaceInMarkdown(content);
@@ -1274,6 +1383,7 @@ const LongModeView = forwardRef<HTMLDivElement, InternalViewProps>(
     );
     const sizeSpec = FONT_SIZE_SPECS[typography.fontSize] || FONT_SIZE_SPECS.base;
     const bodyFontClass = resolveBodyFontClass(theme, typography);
+    const padding = exportMode === 'pdf' ? densitySpec.longExportPaddingPx : longCardLayout?.padding;
 
     // Calibrate measure (chars per line) so small font + compact never looks stretched wide
     const previewMaxWidthClass =
@@ -1304,6 +1414,7 @@ const LongModeView = forwardRef<HTMLDivElement, InternalViewProps>(
       ...getPaperSurfaceStyle(theme),
       color: theme.inkColor,
       border: `1px solid ${theme.borderColor}`,
+      width: longCardLayout?.width,
     };
 
     return (
@@ -1333,7 +1444,9 @@ const LongModeView = forwardRef<HTMLDivElement, InternalViewProps>(
         <div
           data-export-card="long"
           className={`relative flex flex-col flex-shrink-0 w-full overflow-hidden ${bodyFontClass} ${radiusClass} ${
-            exportMode ? '' : `${previewMaxWidthClass} ${theme.shadowClass}`
+            exportMode === 'pdf' || longCardLayout ? '' : previewMaxWidthClass
+          } ${
+            exportMode ? '' : theme.shadowClass
           }`}
           style={sheetStyle}
         >
@@ -1353,8 +1466,9 @@ const LongModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           )}
 
           <div
-            className={`relative flex-1 flex flex-col min-h-0 ${exportMode ? '' : densitySpec.longPaddingClass}`}
-            style={exportMode ? { padding: densitySpec.longExportPaddingPx } : undefined}
+            data-long-card-content=""
+            className={`relative flex-1 flex flex-col min-h-0 ${padding ? '' : densitySpec.longPaddingClass}`}
+            style={padding ? { padding } : undefined}
           >
             <ThemeSheetBackdrop theme={theme} enableMotifs={enableMotifs} />
 
@@ -1408,6 +1522,7 @@ interface LongSplitExportViewProps {
   markdown: string;
   theme: ThemeConfig;
   typography: TypographyConfig;
+  longCardLayout: LongCardLayout;
   splitRangePx: LongSplitRangePx;
   onRenderComplete?: () => void;
 }
@@ -1418,7 +1533,7 @@ interface LongSplitExportViewProps {
  * (default target 3000px ~ 4000px, strict <= maxPx ceiling, zero mid-line text cuts).
  */
 const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>(
-  ({ markdown, theme, typography, splitRangePx, onRenderComplete }, ref) => {
+  ({ markdown, theme, typography, longCardLayout, splitRangePx, onRenderComplete }, ref) => {
     const [slices, setSlices] = useState<LongSliceData[]>([]);
     const [fontsTick, setFontsTick] = useState(0);
     const measureContainerRef = useRef<HTMLDivElement>(null);
@@ -1437,10 +1552,10 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
     const sizeSpec = FONT_SIZE_SPECS[typography.fontSize] || FONT_SIZE_SPECS.base;
     const bodyFontClass = resolveBodyFontClass(theme, typography);
 
-    const cardCssWidth = getLongCardCssWidth(typography.fontSize);
+    const { width: cardCssWidth, padding } = longCardLayout;
     const scale = LONG_TARGET_WIDTH / cardCssWidth;
-    const { padY, padX } = parseExportPaddingPx(densitySpec.longExportPaddingPx);
-    const contentWidthCss = Math.max(200, cardCssWidth - 2 - padX * 2);
+    const { padY, padX } = parseExportPaddingPx(padding);
+    const contentWidthCss = Math.max(1, cardCssWidth - 2 - padX * 2);
 
     const cleanedMarkdown = useMemo(() => {
       let content = cleanCitations(markdown);
@@ -1595,19 +1710,61 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
         let curH = 0;
         let headIdx = 0;
 
-        const flushSlice = () => {
-          while (curItems.length > 1 && curItems[curItems.length - 1].block.trim() === '---') {
+        const isSplittableLongProse = (block: string): boolean => {
+          const t = block.trim();
+          if (
+            !t ||
+            t.startsWith('#') ||
+            t.startsWith('>') ||
+            t.startsWith('```') ||
+            t.startsWith('~~~') ||
+            t.includes('|') ||
+            isPlainListBlock(t)
+          ) {
+            return false;
+          }
+          const segments = t.match(/[^。！？；\n]+[。！？；\n]*\s*/g);
+          return Boolean(segments && segments.length >= 2);
+        };
+
+        const flushSlice = (stripTrailingHeadings = false) => {
+          let carried: QueueItem[] = [];
+
+          if (stripTrailingHeadings) {
+            let splitIdx = curItems.length;
+            while (splitIdx > 0 && isHeadingOrDividerBlock(curItems[splitIdx - 1].block)) {
+              splitIdx -= 1;
+            }
+            if (splitIdx > 0 && splitIdx < curItems.length) {
+              const trailing = curItems.slice(splitIdx);
+              if (trailing.some((it) => isHeadingBlock(it.block))) {
+                curItems = curItems.slice(0, splitIdx);
+                let firstNonDiv = 0;
+                while (firstNonDiv < trailing.length && isDividerBlock(trailing[firstNonDiv].block)) {
+                  firstNonDiv += 1;
+                }
+                carried = trailing.slice(firstNonDiv);
+                curH = curItems.reduce((sum, it) => sum + it.height, 0);
+              }
+            }
+          }
+
+          while (curItems.length > 0 && isDividerBlock(curItems[curItems.length - 1].block)) {
             const popped = curItems.pop()!;
             curH = Math.max(0, curH - popped.height);
           }
+
           if (curItems.length > 0 || (rawSlices.length === 0 && botanicalHeroTitle)) {
             rawSlices.push({
               items: curItems,
               totalH: curH,
               includeHero: rawSlices.length === 0 && Boolean(botanicalHeroTitle),
             });
-            curItems = [];
-            curH = 0;
+            curItems = carried;
+            curH = carried.reduce((sum, it) => sum + it.height, 0);
+          } else if (carried.length > 0) {
+            curItems = carried;
+            curH = carried.reduce((sum, it) => sum + it.height, 0);
           }
         };
 
@@ -1616,40 +1773,46 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
           const { minCss, maxCss } = getBudget(currentSliceIdx);
           const item = queue[headIdx];
           const trimmed = item.block.trim();
+          const hasNonHeadingInCur = curItems.some((it) => !isHeadingOrDividerBlock(it.block));
 
-          if (curItems.length === 0 && trimmed === '---') {
+          if (curItems.length === 0 && isDividerBlock(trimmed)) {
             headIdx += 1;
             continue;
           }
 
           // Natural chapter/section break once we are inside the [minPx, maxPx] sweet spot
           if (
-            curItems.length > 0 &&
+            hasNonHeadingInCur &&
             curH >= minCss &&
-            (trimmed === '---' || /^#{1,2}\s+/.test(trimmed))
+            (isDividerBlock(trimmed) || /^#{1,2}\s+/.test(trimmed))
           ) {
-            flushSlice();
+            flushSlice(true);
             continue;
           }
 
-          // Keep headings bound to their following paragraph / first 2 list items
-          if (
-            isHeadingBlock(item.block) &&
-            headIdx + 1 < queue.length &&
-            !isHeadingBlock(queue[headIdx + 1].block)
-          ) {
-            const nextItem = queue[headIdx + 1];
-            const nextList = isPlainListBlock(nextItem.block);
-            let minFollowH = nextItem.height;
-            if (nextList && nextList.items.length >= 3 && nextItem.itemBottoms.length >= 2) {
-              minFollowH = nextItem.itemBottoms[1] + 16;
-            } else if (nextItem.height > maxCss * 0.45) {
-              minFollowH = Math.min(nextItem.height, 96);
+          // Keep consecutive heading chains (e.g. ## followed by ###) bound together
+          // AND bound to their first following content block (CLREQ keep-with-next / 防背题)
+          if (isHeadingBlock(item.block) && hasNonHeadingInCur) {
+            let k = headIdx;
+            let chainH = 0;
+            while (k < queue.length && isHeadingOrDividerBlock(queue[k].block)) {
+              chainH += queue[k].height;
+              k += 1;
             }
+            if (k < queue.length) {
+              const nextItem = queue[k];
+              const nextList = isPlainListBlock(nextItem.block);
+              let minFollowH = nextItem.height;
+              if (nextList && nextList.items.length >= 3 && nextItem.itemBottoms.length >= 2) {
+                minFollowH = nextItem.itemBottoms[1] + 16;
+              } else if (nextItem.height > maxCss * 0.45 && isSplittableLongProse(nextItem.block)) {
+                minFollowH = Math.min(nextItem.height, 96);
+              }
 
-            if (curItems.length > 0 && curH + item.height + minFollowH > maxCss) {
-              flushSlice();
-              continue;
+              if (curH + chainH + minFollowH > maxCss) {
+                flushSlice(true);
+                continue;
+              }
             }
           }
 
@@ -1668,7 +1831,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
             item.itemBottoms.length === listInfo.items.length
           ) {
             const remainingH = maxCss - curH;
-            const minItemsHere = curItems.length === 0 ? 1 : 2;
+            const minItemsHere = hasNonHeadingInCur ? 2 : 1;
             let splitK = -1;
             for (let k = listInfo.items.length - 1; k >= minItemsHere; k--) {
               if (item.itemBottoms[k - 1] <= remainingH) {
@@ -1679,7 +1842,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
 
             if (
               splitK >= minItemsHere &&
-              (curItems.length === 0 || curH + item.itemBottoms[splitK - 1] >= minCss * 0.65)
+              (!hasNonHeadingInCur || curH + item.itemBottoms[splitK - 1] >= minCss * 0.65)
             ) {
               const baseStart = listInfo.isOrdered
                 ? parseInt(listInfo.items[0].match(/^\s*(\d+)\./)?.[1] || '1', 10)
@@ -1702,7 +1865,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
                 itemBottoms: item.itemBottoms.slice(0, splitK),
               });
               curH += splitY;
-              flushSlice();
+              flushSlice(false);
 
               queue[headIdx] = {
                 block: tailList,
@@ -1715,16 +1878,16 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
 
           // Try splitting oversized prose paragraphs cleanly at sentence punctuation
           const remainingH = maxCss - curH;
-          if (curItems.length === 0 || curH >= minCss * 0.6) {
+          if (!hasNonHeadingInCur || curH >= minCss * 0.6) {
             const paraSplit = splitProseParagraphByBudget(item.block, remainingH, item.height);
             if (paraSplit) {
               const [paraHead, paraTail] = paraSplit;
               const headRatio = paraHead.length / Math.max(item.block.length, 1);
               const headEstH = Math.min(remainingH, Math.max(48, Math.round(item.height * headRatio)));
-              if (curItems.length === 0 || curH + headEstH >= minCss * 0.72) {
+              if (!hasNonHeadingInCur || curH + headEstH >= minCss * 0.72) {
                 curItems.push({ block: paraHead, height: headEstH, itemBottoms: [] });
                 curH += headEstH;
-                flushSlice();
+                flushSlice(false);
 
                 queue[headIdx] = {
                   block: paraTail,
@@ -1736,19 +1899,19 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
             }
           }
 
-          if (curItems.length > 0) {
-            flushSlice();
+          if (hasNonHeadingInCur) {
+            flushSlice(true);
             continue;
           }
 
-          // Fallback for a single indivisible block (e.g. very tall table or code block)
+          // Fallback for a single indivisible block (or heading(s) + indivisible tall block)
           curItems.push(item);
           curH += item.height;
-          flushSlice();
+          flushSlice(false);
           headIdx += 1;
         }
 
-        flushSlice();
+        flushSlice(false);
 
         // Anti-orphan-tail rebalancing: prevent a tiny 2-line stub on the final slice
         if (rawSlices.length >= 2) {
@@ -1758,24 +1921,57 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
           const lastBudget = getBudget(lastIdx);
 
           while (last.totalH < lastBudget.minCss * 0.42 && prev.items.length >= 3) {
-            const m = prev.items.length - 1;
-            const movePair = m >= 1 && isHeadingBlock(prev.items[m - 1].block);
-            const moveCount = movePair ? 2 : 1;
-            if (prev.items.length - moveCount < 1) break;
+            let startMove = prev.items.length - 1;
+            // Include any consecutive preceding headings (and dividers) so prev never ends with a heading
+            while (startMove > 0 && isHeadingOrDividerBlock(prev.items[startMove - 1].block)) {
+              startMove -= 1;
+            }
+            if (startMove < 1) break;
 
-            const candidates = prev.items.slice(prev.items.length - moveCount);
-            const moveH = candidates.reduce((s, c) => s + c.height, 0);
+            const moveCount = prev.items.length - startMove;
+            const rawCandidates = prev.items.slice(startMove);
+            let firstNonDiv = 0;
+            while (firstNonDiv < rawCandidates.length && isDividerBlock(rawCandidates[firstNonDiv].block)) {
+              firstNonDiv += 1;
+            }
+            const candidates = rawCandidates.slice(firstNonDiv);
+            const removedH = rawCandidates.reduce((s, c) => s + c.height, 0);
+            const addedH = candidates.reduce((s, c) => s + c.height, 0);
 
             if (
-              last.totalH + moveH <= lastBudget.maxCss &&
-              prev.totalH - moveH >= (last.totalH + moveH) * 0.65
+              candidates.length > 0 &&
+              last.totalH + addedH <= lastBudget.maxCss &&
+              prev.totalH - removedH >= (last.totalH + addedH) * 0.65
             ) {
-              prev.items.splice(prev.items.length - moveCount, moveCount);
-              prev.totalH -= moveH;
+              prev.items.splice(startMove, moveCount);
+              prev.totalH = Math.max(0, prev.totalH - removedH);
               last.items.unshift(...candidates);
-              last.totalH += moveH;
+              last.totalH += addedH;
             } else {
               break;
+            }
+          }
+        }
+
+        // Strict post-pass invariant: no non-final slice may end with a stranded heading or divider
+        for (let s = 0; s < rawSlices.length - 1; s++) {
+          const slice = rawSlices[s];
+          const nextSlice = rawSlices[s + 1];
+          let splitIdx = slice.items.length;
+          while (splitIdx > 0 && isHeadingOrDividerBlock(slice.items[splitIdx - 1].block)) {
+            splitIdx -= 1;
+          }
+          if (splitIdx > 0 && splitIdx < slice.items.length) {
+            const trailing = slice.items.splice(splitIdx);
+            slice.totalH = slice.items.reduce((sum, it) => sum + it.height, 0);
+            let firstNonDiv = 0;
+            while (firstNonDiv < trailing.length && isDividerBlock(trailing[firstNonDiv].block)) {
+              firstNonDiv += 1;
+            }
+            const carry = trailing.slice(firstNonDiv);
+            if (carry.length > 0) {
+              nextSlice.items.unshift(...carry);
+              nextSlice.totalH += carry.reduce((sum, it) => sum + it.height, 0);
             }
           }
         }
@@ -1806,7 +2002,6 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
       showPageNumbers,
       userFooter,
       densitySpec.lineHeight,
-      densitySpec.longExportPaddingPx,
       sizeSpec.longFontPx,
       typography.fontStyle,
       cardCssWidth,
@@ -1896,7 +2091,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
 
               <div
                 className="relative flex-1 flex flex-col min-h-0"
-                style={{ padding: densitySpec.longExportPaddingPx }}
+                style={{ padding }}
               >
                 <ThemeSheetBackdrop theme={theme} enableMotifs={enableMotifs} />
 
@@ -1950,11 +2145,40 @@ LongSplitExportView.displayName = 'LongSplitExportView';
 const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
   ({ markdown, theme, typography, exportMode = false, onRenderComplete }, ref) => {
     const [paginatedPages, setPaginatedPages] = useState<PageData[]>([]);
+    const [activeXhPage, setActiveXhPage] = useState(0);
     const [containerWidth, setContainerWidth] = useState(460);
     const [fontsTick, setFontsTick] = useState(0);
     const containerRef = useRef<HTMLDivElement>(null);
+    const xhCarouselRef = useRef<HTMLDivElement>(null);
     const measureContainerRef = useRef<HTMLDivElement>(null);
     const renderNotifiedRef = useRef(false);
+
+    useEffect(() => {
+      if (paginatedPages.length > 0 && activeXhPage >= paginatedPages.length) {
+        setActiveXhPage(paginatedPages.length - 1);
+      }
+    }, [paginatedPages.length, activeXhPage]);
+
+    const scrollToXhPage = (index: number) => {
+      const clamped = Math.max(0, Math.min(index, paginatedPages.length - 1));
+      setActiveXhPage(clamped);
+      const el = xhCarouselRef.current;
+      if (el) {
+        el.scrollTo({
+          left: clamped * el.clientWidth,
+          behavior: 'smooth',
+        });
+      }
+    };
+
+    const handleCarouselScroll = () => {
+      const el = xhCarouselRef.current;
+      if (!el || el.clientWidth <= 0) return;
+      const idx = Math.round(el.scrollLeft / el.clientWidth);
+      if (idx !== activeXhPage && idx >= 0 && idx < paginatedPages.length) {
+        setActiveXhPage(idx);
+      }
+    };
 
     const enableMotifs = typography.enableMotifs !== false;
     const frameStyle = typography.frameStyle || 'single';
@@ -2034,38 +2258,31 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
     }, [markdown]);
 
     const { parsedSections, flatMeasureBlocks } = useMemo(() => {
-      const parts = cleanedMarkdown.split('>>--->>');
+      // Parse >>--->> (page break) and <<---<< (compress) independently in exact sequence
+      const tokens = cleanedMarkdown.split(/(>>--->>|<<---<<)/);
       const sections: ParsedSection[] = [];
+      let pendingForcePage = false;
 
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i];
-        if (part.includes('<<---<<')) {
-          const [beforeCompress, ...restAfter] = part.split('<<---<<');
-          const afterCompress = restAfter.join('\n\n');
-          if (beforeCompress.trim()) {
-            sections.push({
-              blocks: splitMarkdownBlocks(beforeCompress.trim()),
-              forcePage: i > 0,
-              forceCompress: true,
-            });
-          }
-          if (afterCompress.trim()) {
-            sections.push({
-              blocks: splitMarkdownBlocks(afterCompress.trim()),
-              forcePage: true,
-              forceCompress: false,
-            });
-          }
-        } else {
-          const cleanText = part.trim();
-          if (cleanText || i > 0) {
-            sections.push({
-              blocks: splitMarkdownBlocks(cleanText),
-              forcePage: i > 0,
-              forceCompress: false,
-            });
-          }
+      for (let i = 0; i < tokens.length; i += 2) {
+        const rawChunk = (tokens[i] || '').trim();
+        const trailingMarker = tokens[i + 1];
+        const isCompressEnd = trailingMarker === '<<---<<';
+
+        if (rawChunk) {
+          sections.push({
+            blocks: splitMarkdownBlocks(rawChunk),
+            forcePage: pendingForcePage,
+            forceCompress: isCompressEnd,
+          });
+        } else if (pendingForcePage && trailingMarker === '>>--->>') {
+          sections.push({
+            blocks: [],
+            forcePage: true,
+            forceCompress: false,
+          });
         }
+
+        pendingForcePage = Boolean(trailingMarker);
       }
 
       const flat: string[] = [];
@@ -2136,23 +2353,56 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
         };
 
         const paginateRange = (startIdx: number, count: number) => {
-          let curBlocks: string[] = [];
+          interface XhPageItem {
+            block: string;
+            height: number;
+          }
+
+          let curItems: XhPageItem[] = [];
           let curH = 0;
           let i = startIdx;
           const endIdx = startIdx + count;
 
-          const flushCurrent = () => {
-            while (curBlocks.length > 1 && curBlocks[curBlocks.length - 1].trim() === '---') {
-              curBlocks.pop();
+          const flushCurrent = (stripTrailingHeadings = false) => {
+            let carried: XhPageItem[] = [];
+
+            if (stripTrailingHeadings) {
+              // Never leave trailing heading(s) (or a divider right above them) stranded at page bottom
+              // when there is preceding non-heading content on the page.
+              let splitIdx = curItems.length;
+              while (splitIdx > 0 && isHeadingOrDividerBlock(curItems[splitIdx - 1].block)) {
+                splitIdx -= 1;
+              }
+              if (splitIdx > 0 && splitIdx < curItems.length) {
+                const trailing = curItems.slice(splitIdx);
+                if (trailing.some((it) => isHeadingBlock(it.block))) {
+                  curItems = curItems.slice(0, splitIdx);
+                  let firstNonDiv = 0;
+                  while (firstNonDiv < trailing.length && isDividerBlock(trailing[firstNonDiv].block)) {
+                    firstNonDiv += 1;
+                  }
+                  carried = trailing.slice(firstNonDiv);
+                }
+              }
             }
-            if (curBlocks.length > 0) {
+
+            while (curItems.length > 0 && isDividerBlock(curItems[curItems.length - 1].block)) {
+              curItems.pop();
+            }
+
+            if (curItems.length > 0) {
               finalPages.push({
-                blocks: curBlocks,
+                blocks: curItems.map((it) => it.block),
                 scale: 1,
                 lineHeight: densitySpec.lineHeight,
                 isCover: false,
               });
-              curBlocks = [];
+              curItems = carried;
+              curH = carried.reduce((sum, it) => sum + it.height, 0);
+            } else if (carried.length > 0) {
+              curItems = carried;
+              curH = carried.reduce((sum, it) => sum + it.height, 0);
+            } else {
               curH = 0;
             }
           };
@@ -2161,30 +2411,57 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
             const block = flatMeasureBlocks[i];
             const metric = blockMetrics[i];
             const h = metric.height;
+            const hasNonHeadingInCur = curItems.some((it) => !isHeadingOrDividerBlock(it.block));
 
-            if (curBlocks.length === 0 && block.trim() === '---') {
+            if (curItems.length === 0 && isDividerBlock(block)) {
               i += 1;
               continue;
             }
 
-            if (isHeadingBlock(block) && i + 1 < endIdx && !isHeadingBlock(flatMeasureBlocks[i + 1])) {
-              const nextBlock = flatMeasureBlocks[i + 1];
-              const nextMetric = blockMetrics[i + 1];
-              const nextList = isPlainListBlock(nextBlock);
-
-              let minFollowH = nextMetric.height;
-              if (nextList && nextList.items.length >= 4 && nextMetric.itemBottoms.length >= 2) {
-                minFollowH = nextMetric.itemBottoms[1] + 16;
+            // Keep consecutive heading chains (e.g. ## followed by ###) bound together
+            // AND bound to their first following content block (CLREQ keep-with-next / 防背题)
+            if (isHeadingBlock(block) && hasNonHeadingInCur) {
+              let k = i;
+              let chainH = 0;
+              while (k < endIdx && isHeadingOrDividerBlock(flatMeasureBlocks[k])) {
+                chainH += blockMetrics[k].height;
+                k += 1;
               }
 
-              if (curBlocks.length > 0 && curH + h + minFollowH > CONTENT_MAX_H) {
-                flushCurrent();
-                continue;
+              if (k < endIdx) {
+                const nextBlock = flatMeasureBlocks[k];
+                const nextMetric = blockMetrics[k];
+                const nextList = isPlainListBlock(nextBlock);
+
+                let minFollowH = nextMetric.height;
+                if (nextList && nextList.items.length >= 4 && nextMetric.itemBottoms.length >= 2) {
+                  minFollowH = nextMetric.itemBottoms[1] + 16;
+                } else {
+                  const nextTrimmed = nextBlock.trim();
+                  const nextSplittablePara =
+                    !nextTrimmed.startsWith('#') &&
+                    !nextTrimmed.startsWith('>') &&
+                    !nextTrimmed.startsWith('```') &&
+                    !nextTrimmed.startsWith('~~~') &&
+                    !nextTrimmed.includes('|') &&
+                    !nextList;
+                  if (nextSplittablePara) {
+                    const hardLines = nextTrimmed.split('\n').filter((l) => l.trim().length > 0);
+                    if (hardLines.length >= 4) {
+                      minFollowH = Math.ceil((nextMetric.height / hardLines.length) * 2) + 12;
+                    }
+                  }
+                }
+
+                if (curH + chainH + minFollowH > CONTENT_MAX_H) {
+                  flushCurrent(true);
+                  continue;
+                }
               }
             }
 
             if (curH + h <= CONTENT_MAX_H) {
-              curBlocks.push(block);
+              curItems.push({ block, height: h });
               curH += h;
               i += 1;
               continue;
@@ -2202,13 +2479,24 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
               }
 
               if (splitK >= 2) {
+                const baseStart = listInfo.isOrdered
+                  ? parseInt(listInfo.items[0].match(/^\s*(\d+)\./)?.[1] || '1', 10)
+                  : 1;
                 const headItems = listInfo.items.slice(0, splitK);
                 const tailItems = listInfo.items.slice(splitK);
-                curBlocks.push(reserializeListItems(headItems, listInfo.isOrdered, 1));
-                flushCurrent();
+                const splitY = metric.itemBottoms[splitK - 1];
+                curItems.push({
+                  block: reserializeListItems(headItems, listInfo.isOrdered, baseStart),
+                  height: splitY,
+                });
+                flushCurrent(false);
 
-                curBlocks.push(reserializeListItems(tailItems, listInfo.isOrdered, splitK + 1));
-                curH = Math.max(80, h - metric.itemBottoms[splitK - 1]);
+                const tailH = Math.max(80, h - splitY);
+                curItems.push({
+                  block: reserializeListItems(tailItems, listInfo.isOrdered, baseStart + splitK),
+                  height: tailH,
+                });
+                curH += tailH;
                 i += 1;
                 continue;
               }
@@ -2225,32 +2513,43 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
 
             if (isSplittablePara) {
               const hardLines = trimmedBlock.split('\n').filter((l) => l.trim().length > 0);
-              if (hardLines.length >= 4 && curBlocks.length > 0) {
+              if (hardLines.length >= 4 && curItems.length > 0) {
                 const remainingH = CONTENT_MAX_H - curH;
                 const avgLineH = h / hardLines.length;
                 const fitCount = Math.floor(remainingH / Math.max(avgLineH, 1));
                 const clampedK = Math.min(hardLines.length - 2, fitCount);
                 if (clampedK >= 2) {
-                  curBlocks.push(hardLines.slice(0, clampedK).join('\n'));
-                  flushCurrent();
-                  curBlocks.push(hardLines.slice(clampedK).join('\n'));
-                  curH = avgLineH * (hardLines.length - clampedK);
+                  curItems.push({
+                    block: hardLines.slice(0, clampedK).join('\n'),
+                    height: avgLineH * clampedK,
+                  });
+                  flushCurrent(false);
+                  const tailH = avgLineH * (hardLines.length - clampedK);
+                  curItems.push({
+                    block: hardLines.slice(clampedK).join('\n'),
+                    height: tailH,
+                  });
+                  curH += tailH;
                   i += 1;
                   continue;
                 }
               }
             }
 
-            if (curBlocks.length > 0) {
-              flushCurrent();
+            if (hasNonHeadingInCur) {
+              flushCurrent(true);
               continue;
             }
 
-            finalPages.push(makeCompressedPage([block], h, false));
+            // Fresh page (or heading-only page) + indivisible tall block: keep headings bound with the block
+            const combinedBlocks = [...curItems.map((it) => it.block), block];
+            finalPages.push(makeCompressedPage(combinedBlocks, curH + h, false));
+            curItems = [];
+            curH = 0;
             i += 1;
           }
 
-          flushCurrent();
+          flushCurrent(false);
         };
 
         for (const section of parsedSections) {
@@ -2269,7 +2568,65 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           if (section.forceCompress) {
             let sumH = 0;
             for (let k = 0; k < count; k++) sumH += blockMetrics[globalIdx + k].height;
-            finalPages.push(makeCompressedPage(section.blocks, sumH, false));
+
+            // If bounded by a preceding marker OR within ~1.48 pages, compress the whole section onto 1 page.
+            // If standalone <<---<< was dropped several pages into the document without a preceding >>--->>,
+            // keep earlier pages at 100% normal pagination and only compress the final overflowing page!
+            if (section.forcePage || sumH <= CONTENT_MAX_H * 1.48) {
+              finalPages.push(makeCompressedPage(section.blocks, sumH, false));
+              globalIdx += count;
+              continue;
+            }
+
+            let tailH = 0;
+            let splitAt = count - 1;
+            const compressBudget = CONTENT_MAX_H * 1.42;
+            for (let k = count - 1; k >= 0; k--) {
+              const bh = blockMetrics[globalIdx + k].height;
+              if (tailH > 0 && tailH + bh > compressBudget) {
+                break;
+              }
+              tailH += bh;
+              splitAt = k;
+            }
+            // Do not split right after a heading so the preceding paginated page never ends with an orphan heading
+            while (splitAt > 0 && isHeadingOrDividerBlock(section.blocks[splitAt - 1])) {
+              splitAt -= 1;
+              tailH += blockMetrics[globalIdx + splitAt].height;
+            }
+
+            if (splitAt > 0) {
+              if (
+                finalPages.length === 0 &&
+                section.blocks[0].trim().startsWith('# ')
+              ) {
+                const coverBlocks: string[] = [section.blocks[0]];
+                let coverH = blockMetrics[globalIdx].height;
+                let restOffset = 1;
+                while (
+                  restOffset < splitAt &&
+                  !isHeadingOrDividerBlock(section.blocks[restOffset]) &&
+                  coverH + blockMetrics[globalIdx + restOffset].height <= CONTENT_MAX_H * 0.72
+                ) {
+                  coverBlocks.push(section.blocks[restOffset]);
+                  coverH += blockMetrics[globalIdx + restOffset].height;
+                  restOffset += 1;
+                }
+                finalPages.push({
+                  blocks: coverBlocks,
+                  scale: 1,
+                  lineHeight: densitySpec.lineHeight,
+                  isCover: true,
+                });
+                if (splitAt - restOffset > 0) {
+                  paginateRange(globalIdx + restOffset, splitAt - restOffset);
+                }
+              } else {
+                paginateRange(globalIdx, splitAt);
+              }
+            }
+
+            finalPages.push(makeCompressedPage(section.blocks.slice(splitAt), tailH, false));
             globalIdx += count;
             continue;
           }
@@ -2288,7 +2645,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
 
             for (let k = 1; k < count; k++) {
               const candidate = section.blocks[k].trim();
-              if (candidate.startsWith('# ') || candidate.startsWith('## ') || candidate === '---') {
+              if (isHeadingOrDividerBlock(candidate)) {
                 restOffset = k;
                 break;
               }
@@ -2340,7 +2697,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
         setPaginatedPages(numberedPages);
       };
 
-      const delay = exportMode ? 35 : 90;
+      const delay = exportMode ? 35 : 180;
       const timer = setTimeout(runPagination, delay);
       return () => clearTimeout(timer);
     }, [
@@ -2358,14 +2715,129 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
       fontsTick,
     ]);
 
+    const renderXhCardElement = (page: PageData, idx: number) => {
+      const rawPageBlocks = page.blocks;
+
+      let botanicalHeroTitle: string | null = null;
+      let renderBlocks = rawPageBlocks;
+      if (
+        theme.id === 'botanical' &&
+        enableMotifs &&
+        idx === 0 &&
+        rawPageBlocks.length > 0 &&
+        rawPageBlocks[0].trim().startsWith('# ')
+      ) {
+        botanicalHeroTitle = rawPageBlocks[0].trim().replace(/^#\s+/, '');
+        renderBlocks = rawPageBlocks.slice(1);
+      }
+
+      const pageMarkdown = renderBlocks.join('\n\n').replace(/<<---<</g, '');
+      const centerCoverContent = page.isCover && !botanicalHeroTitle && theme.id !== 'indigo';
+      const showPageCounterHere = showPageNumbers && paginatedPages.length > 1;
+      const renderFooterRow = userFooter.length > 0 || showPageCounterHere;
+
+      return (
+        <div
+          className={`relative flex flex-col w-full h-full xh-page orca-card-flow overflow-hidden ${bodyFontClass} ${
+            exportMode ? '' : theme.shadowClass
+          }`}
+          style={{
+            width: `${XH_TARGET_WIDTH}px`,
+            height: `${XH_TARGET_HEIGHT}px`,
+            ...getPaperSurfaceStyle(theme),
+            color: theme.inkColor,
+            border: `1px solid ${theme.borderColor}`,
+          }}
+        >
+          <SheetMarginFrame
+            frameStyle={frameStyle}
+            theme={theme}
+            insetPx={densitySpec.xhFrameInsetPx}
+            xhScale={true}
+          />
+
+          {botanicalHeroTitle && (
+            <BotanicalHeroBanner
+              title={botanicalHeroTitle}
+              enableMotifs={enableMotifs}
+              compact={typography.lineHeight === 'compact'}
+              xhScale={true}
+            />
+          )}
+
+          <div
+            className="relative flex-1 flex flex-col min-h-0"
+            style={{
+              paddingLeft: `${densitySpec.xhPaddingX}px`,
+              paddingRight: `${densitySpec.xhPaddingX}px`,
+              paddingTop: botanicalHeroTitle ? '64px' : `${densitySpec.xhPaddingTop}px`,
+              paddingBottom: `${bottomPaddingPx}px`,
+              justifyContent: centerCoverContent ? 'center' : 'flex-start',
+            }}
+          >
+            <ThemeSheetBackdrop theme={theme} enableMotifs={enableMotifs} />
+
+            <div
+              className="relative z-10 w-full [&_.orca-editorial-body>*:last-child]:!mb-0"
+              style={
+                page.scale < 1
+                  ? {
+                      transform: `scale(${page.scale})`,
+                      transformOrigin: centerCoverContent ? 'center center' : 'top center',
+                    }
+                  : undefined
+              }
+            >
+              {pageMarkdown.trim() && (
+                <EditorialMarkdownBody
+                  content={pageMarkdown}
+                  theme={theme}
+                  typography={typography}
+                  baseFontPx={sizeSpec.xhBasePx}
+                  h1Ratio={sizeSpec.h1Ratio}
+                  h2Ratio={sizeSpec.h2Ratio}
+                  h3Ratio={sizeSpec.h3Ratio}
+                  lineHeight={page.lineHeight}
+                  densitySpec={densitySpec}
+                  h2StartIndex={page.h2StartIndex}
+                  isCover={centerCoverContent}
+                />
+              )}
+            </div>
+
+            {renderFooterRow && (
+              <div
+                className="absolute z-10 bottom-11 flex justify-between items-center text-[20px] whitespace-nowrap tabular-nums"
+                style={{
+                  left: `${densitySpec.xhPaddingX}px`,
+                  right: `${densitySpec.xhPaddingX}px`,
+                  color: theme.mutedColor,
+                }}
+              >
+                <span>{userFooter}</span>
+                {showPageCounterHere && (
+                  <span style={{ fontFamily: 'var(--font-ui)', fontSize: '18px' }}>
+                    {idx + 1} / {paginatedPages.length}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    };
+
     return (
-      <div ref={ref} className={`w-full flex flex-col items-center xh-engine ${exportMode ? '' : 'pb-16'}`}>
+      <div ref={ref} className={`w-full flex flex-col items-center xh-engine ${exportMode ? '' : 'pb-6'}`}>
         {!exportMode && <div ref={containerRef} className="w-full max-w-[460px] h-0 invisible" />}
 
         {!exportMode && paginatedPages.length > 0 && (
-          <div className="mb-4 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#e5dfd5] text-xs font-medium text-[#57534e] tabular-nums">
+          <div className="mb-3 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/90 border border-[#e5dfd5] text-xs font-medium text-[#57534e] tabular-nums shadow-xs">
             <span className="w-1.5 h-1.5 rounded-full bg-[#a63422]" />
-            <span>共 {paginatedPages.length} 页 · 3:4 比例 (1080×1443)</span>
+            <span>
+              第 {Math.min(activeXhPage + 1, paginatedPages.length)} / {paginatedPages.length} 页
+              {paginatedPages.length > 1 ? ' · 左右滑动翻页' : ' · 3:4 比例'}
+            </span>
           </div>
         )}
 
@@ -2398,150 +2870,107 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           ))}
         </div>
 
-        {/* Rendered 3:4 Cards */}
-        {paginatedPages.map((page, idx) => {
-          const rawPageBlocks = page.blocks;
-
-          let botanicalHeroTitle: string | null = null;
-          let renderBlocks = rawPageBlocks;
-          if (
-            theme.id === 'botanical' &&
-            enableMotifs &&
-            idx === 0 &&
-            rawPageBlocks.length > 0 &&
-            rawPageBlocks[0].trim().startsWith('# ')
-          ) {
-            botanicalHeroTitle = rawPageBlocks[0].trim().replace(/^#\s+/, '');
-            renderBlocks = rawPageBlocks.slice(1);
-          }
-
-          const pageMarkdown = renderBlocks.join('\n\n').replace(/<<---<</g, '');
-          const centerCoverContent = page.isCover && !botanicalHeroTitle && theme.id !== 'indigo';
-          const showPageCounterHere = showPageNumbers && paginatedPages.length > 1;
-          const renderFooterRow = userFooter.length > 0 || showPageCounterHere;
-
-          const cardElement = (
-            <div
-              className={`relative flex flex-col w-full h-full xh-page orca-card-flow overflow-hidden ${bodyFontClass} ${
-                exportMode ? '' : theme.shadowClass
-              }`}
-              style={{
-                width: `${XH_TARGET_WIDTH}px`,
-                height: `${XH_TARGET_HEIGHT}px`,
-                ...getPaperSurfaceStyle(theme),
-                color: theme.inkColor,
-                border: exportMode ? 'none' : `1px solid ${theme.borderColor}`,
-              }}
-            >
-              <SheetMarginFrame
-                frameStyle={frameStyle}
-                theme={theme}
-                insetPx={densitySpec.xhFrameInsetPx}
-                xhScale={true}
-              />
-
-              {botanicalHeroTitle && (
-                <BotanicalHeroBanner
-                  title={botanicalHeroTitle}
-                  enableMotifs={enableMotifs}
-                  compact={typography.lineHeight === 'compact'}
-                  xhScale={true}
-                />
-              )}
-
-              <div
-                className="relative flex-1 flex flex-col min-h-0"
-                style={{
-                  paddingLeft: `${densitySpec.xhPaddingX}px`,
-                  paddingRight: `${densitySpec.xhPaddingX}px`,
-                  paddingTop: botanicalHeroTitle ? '64px' : `${densitySpec.xhPaddingTop}px`,
-                  paddingBottom: `${bottomPaddingPx}px`,
-                  justifyContent: centerCoverContent ? 'center' : 'flex-start',
-                }}
-              >
-                <ThemeSheetBackdrop theme={theme} enableMotifs={enableMotifs} />
-
-                <div
-                  className="relative z-10 w-full [&_.orca-editorial-body>*:last-child]:!mb-0"
-                  style={
-                    page.scale < 1
-                      ? {
-                          transform: `scale(${page.scale})`,
-                          transformOrigin: centerCoverContent ? 'center center' : 'top center',
-                        }
-                      : undefined
-                  }
-                >
-                  {pageMarkdown.trim() && (
-                    <EditorialMarkdownBody
-                      content={pageMarkdown}
-                      theme={theme}
-                      typography={typography}
-                      baseFontPx={sizeSpec.xhBasePx}
-                      h1Ratio={sizeSpec.h1Ratio}
-                      h2Ratio={sizeSpec.h2Ratio}
-                      h3Ratio={sizeSpec.h3Ratio}
-                      lineHeight={page.lineHeight}
-                      densitySpec={densitySpec}
-                      h2StartIndex={page.h2StartIndex}
-                      isCover={centerCoverContent}
-                    />
-                  )}
-                </div>
-
-                {renderFooterRow && (
-                  <div
-                    className="absolute z-10 bottom-11 flex justify-between items-center text-[20px] whitespace-nowrap tabular-nums"
-                    style={{
-                      left: `${densitySpec.xhPaddingX}px`,
-                      right: `${densitySpec.xhPaddingX}px`,
-                      color: theme.mutedColor,
-                    }}
-                  >
-                    <span>{userFooter}</span>
-                    {showPageCounterHere && (
-                      <span style={{ fontFamily: 'var(--font-ui)', fontSize: '18px' }}>
-                        {idx + 1} / {paginatedPages.length}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-
-          if (exportMode) {
-            return (
-              <div key={idx} style={{ width: `${XH_TARGET_WIDTH}px`, height: `${XH_TARGET_HEIGHT}px` }}>
-                {cardElement}
-              </div>
-            );
-          }
-
-          return (
+        {/* Rendered 3:4 Cards: Vertical offscreen stack for export, Horizontal swipe carousel for preview */}
+        {exportMode ? (
+          paginatedPages.map((page, idx) => (
             <div
               key={idx}
-              className="w-full max-w-[460px] mx-auto mb-8 relative"
-              style={{ height: `${scaledHeight}px` }}
+              style={{ width: `${XH_TARGET_WIDTH}px`, height: `${XH_TARGET_HEIGHT}px` }}
             >
-              <div
-                className="absolute top-0 left-1/2 origin-top"
-                style={{
-                  width: `${XH_TARGET_WIDTH}px`,
-                  height: `${XH_TARGET_HEIGHT}px`,
-                  marginLeft: `-${XH_TARGET_WIDTH / 2}px`,
-                  transform: `scale(${previewScale})`,
-                }}
-              >
-                {cardElement}
-              </div>
+              {renderXhCardElement(page, idx)}
             </div>
-          );
-        })}
+          ))
+        ) : (
+          <div className="relative w-full max-w-[520px] mx-auto">
+            {/* Desktop Prev / Next Arrows */}
+            {paginatedPages.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => scrollToXhPage(activeXhPage - 1)}
+                  disabled={activeXhPage === 0}
+                  aria-label="上一页"
+                  className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-white/90 hover:bg-white border border-[#e5dfd5] text-[#1c1917] shadow-md disabled:opacity-25 disabled:cursor-not-allowed transition-all absolute left-0 top-1/2 -translate-y-1/2 z-20"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToXhPage(activeXhPage + 1)}
+                  disabled={activeXhPage >= paginatedPages.length - 1}
+                  aria-label="下一页"
+                  className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full bg-white/90 hover:bg-white border border-[#e5dfd5] text-[#1c1917] shadow-md disabled:opacity-25 disabled:cursor-not-allowed transition-all absolute right-0 top-1/2 -translate-y-1/2 z-20"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </>
+            )}
+
+            {/* Horizontal Snap Swipe Viewport */}
+            <div
+              ref={xhCarouselRef}
+              onScroll={handleCarouselScroll}
+              className="w-full overflow-x-auto snap-x snap-mandatory flex no-scrollbar scroll-smooth"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
+              {paginatedPages.map((page, idx) => (
+                <div
+                  key={idx}
+                  className="w-full shrink-0 snap-center flex justify-center py-1"
+                >
+                  <div
+                    className="w-full max-w-[460px] relative"
+                    style={{ height: `${scaledHeight}px` }}
+                  >
+                    <div
+                      className="absolute top-0 left-1/2 origin-top"
+                      style={{
+                        width: `${XH_TARGET_WIDTH}px`,
+                        height: `${XH_TARGET_HEIGHT}px`,
+                        marginLeft: `-${XH_TARGET_WIDTH / 2}px`,
+                        transform: `scale(${previewScale})`,
+                      }}
+                    >
+                      {renderXhCardElement(page, idx)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Interactive Page Indicator Dots */}
+            {paginatedPages.length > 1 && (
+              <div
+                className="mt-4 flex items-center justify-center gap-1.5"
+                role="tablist"
+                aria-label="页码切换"
+              >
+                {paginatedPages.map((_, idx) => {
+                  const active = idx === activeXhPage;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-label={`切换到第 ${idx + 1} 页`}
+                      onClick={() => scrollToXhPage(idx)}
+                      className={`h-1.5 rounded-full transition-all ${
+                        active
+                          ? 'w-5 bg-[#1c1917]'
+                          : 'w-1.5 bg-[#cfc7ba] hover:bg-[#9c9488]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 );
 
 PreviewCard.displayName = 'PreviewCard';
-export default PreviewCard;
+export default React.memo(PreviewCard);

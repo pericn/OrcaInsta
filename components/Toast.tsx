@@ -20,6 +20,10 @@ export const Toast: React.FC<ToastProps> = ({
 
   useEffect(() => {
     const enterTimer = requestAnimationFrame(() => setIsVisible(true));
+    return () => cancelAnimationFrame(enterTimer);
+  }, []);
+
+  useEffect(() => {
     let exitDoneTimer: ReturnType<typeof setTimeout> | null = null;
 
     const dismissTimer = setTimeout(() => {
@@ -28,11 +32,10 @@ export const Toast: React.FC<ToastProps> = ({
     }, duration);
 
     return () => {
-      cancelAnimationFrame(enterTimer);
       clearTimeout(dismissTimer);
       if (exitDoneTimer) clearTimeout(exitDoneTimer);
     };
-  }, [duration, onClose]);
+  }, [duration, message, onClose]);
 
   const getIcon = () => {
     switch (type) {
@@ -49,7 +52,8 @@ export const Toast: React.FC<ToastProps> = ({
     <div
       role="status"
       aria-live="polite"
-      className={`fixed top-3.5 left-1/2 -translate-x-1/2 z-[100] max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-[0_12px_28px_-8px_rgba(28,25,23,0.2)] border transition-all duration-200 ease-out bg-white border-[#e5dfd5] text-[#1c1917] ${
+      style={{ top: 'calc(env(safe-area-inset-top, 0px) + 0.875rem)' }}
+      className={`fixed left-1/2 -translate-x-1/2 z-[100] w-max max-w-[calc(100vw-2rem)] flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-[0_12px_28px_-8px_rgba(28,25,23,0.2)] border transition-all duration-200 ease-out bg-white border-[#e5dfd5] text-[#1c1917] ${
         isVisible
           ? 'translate-y-0 opacity-100 scale-100'
           : '-translate-y-2 opacity-0 scale-95 pointer-events-none'
