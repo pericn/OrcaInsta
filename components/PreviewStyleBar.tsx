@@ -180,7 +180,7 @@ export const PreviewStyleBar: React.FC<PreviewStyleBarProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-[#44403c]">版面呼吸</span>
-                <span className="text-[11px] text-[#78716c]">联动行距 · 段距 · 留白</span>
+                <span className="text-[11px] text-[#78716c]">联动字距 · 行距 · 段距 · 留白</span>
               </div>
               <div className="grid grid-cols-3 gap-1 bg-[#f5f2ec] p-1 rounded-lg">
                 {DENSITY_OPTIONS.map((opt) => {

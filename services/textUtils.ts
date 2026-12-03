@@ -1,11 +1,12 @@
 /**
- * Removes citation markers like [cite_start] and [cite: 63]
- * while preserving the text inside.
+ * Formats parsed prose without modifying Markdown syntax or code.
  */
-export const cleanCitations = (text: string): string => {
+export const formatMarkdownText = (text: string): string => {
   return text
     .replace(/\[cite_start\]\s*/g, '')
-    .replace(/\[cite:\s*\d+\]/g, '');
+    .replace(/\[cite:\s*\d+\]/g, '')
+    .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2')
+    .replace(/([A-Za-z0-9%°])([\u4e00-\u9fff])/g, '$1 $2');
 };
 
 /**
@@ -18,79 +19,6 @@ export const escapeHtml = (text: string): string => {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-};
-
-function applySpacingToProseSegment(segment: string): string {
-  if (!segment) return segment;
-  const protectedTokens: string[] = [];
-  const masked = segment.replace(
-    /(`[^`\n]+`|>>--->>|<<---<<|\]\([^)\n]+\)|https?:\/\/[^\s)]+)/g,
-    (match) => {
-      const token = `\uE000${protectedTokens.length}\uE001`;
-      protectedTokens.push(match);
-      return token;
-    }
-  );
-
-  const spaced = masked
-    .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2')
-    .replace(/([A-Za-z0-9%°])([\u4e00-\u9fff])/g, '$1 $2');
-
-  return spaced.replace(/\uE000(\d+)\uE001/g, (_, i) => protectedTokens[Number(i)] ?? '');
-}
-
-/**
- * Safely adds subtle spacing between CJK characters and Latin/numeric/percent tokens
- * without touching fenced code blocks, inline code, URLs, markdown link targets,
- * or pagination markers. Uses a linear O(n) line scanner to prevent regex backtracking.
- */
-export const insertSpaceInMarkdown = (text: string): string => {
-  if (!text) return text;
-
-  const lines = text.split('\n');
-  const out: string[] = [];
-  let proseBuffer: string[] = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-
-  const flushProse = () => {
-    if (proseBuffer.length > 0) {
-      out.push(applySpacingToProseSegment(proseBuffer.join('\n')));
-      proseBuffer = [];
-    }
-  };
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    const trimmed = line.trimStart();
-
-    if (!inFence) {
-      const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
-      if (openMatch) {
-        flushProse();
-        inFence = true;
-        fenceChar = openMatch[1][0];
-        fenceLen = openMatch[1].length;
-        out.push(line);
-        continue;
-      }
-      proseBuffer.push(line);
-    } else {
-      out.push(line);
-      if (
-        trimmed.startsWith(fenceChar.repeat(fenceLen)) &&
-        trimmed.slice(fenceLen).replace(new RegExp(`^${fenceChar}*`), '').trim() === ''
-      ) {
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-
-  flushProse();
-  return out.join('\n');
 };
 
 const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;

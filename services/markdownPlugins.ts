@@ -1,3 +1,5 @@
+import { formatMarkdownText } from './textUtils';
+
 /**
  * Custom remark AST plugin for OrcaInsta:
  * 1) Parses ==highlight== inline syntax into <mark class="orca-highlight"> safely
@@ -272,10 +274,16 @@ export function formatEditorialHeadingText(text: string): string {
   return protectHeadingCoreAndTail(text, true);
 }
 
+function formatTextNodes(node: MdastNode) {
+  if (node.type === 'link' || node.type === 'linkReference') return;
+  if (node.type === 'text' && node.value) node.value = formatMarkdownText(node.value);
+  node.children?.forEach(formatTextNodes);
+}
+
 function transformHighlightInChildren(children: MdastNode[]) {
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    if (child.type === 'code' || child.type === 'inlineCode') continue;
+    if (['code', 'inlineCode', 'link', 'linkReference'].includes(child.type)) continue;
 
     if (child.type === 'text' && child.value && child.value.includes('==')) {
       const regex = /==([^=\n]+?)==/g;
@@ -420,6 +428,7 @@ function walkBlocks(node: MdastNode) {
 
 export function remarkEditorialTypography() {
   return (tree: MdastNode) => {
+    formatTextNodes(tree);
     walkBlocks(tree);
   };
 }

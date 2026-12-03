@@ -1,15 +1,22 @@
 import React, { forwardRef, useMemo, useState, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
 import { ThemeConfig, TypographyConfig, PreviewMode, FrameStyleChoice } from '../types';
 import { DENSITY_SPECS, FONT_SIZE_SPECS, DensitySpec } from '../constants';
-import { cleanCitations, insertSpaceInMarkdown } from '../services/textUtils';
+import { formatMarkdownText } from '../services/textUtils';
 import {
-  remarkEditorialTypography,
-  formatEditorialHeadingText,
-} from '../services/markdownPlugins';
+  COMPRESS,
+  PAGE_BREAK,
+  findLayoutMarkers,
+  getHeadingLevel,
+  isSplittableProse,
+  removeLayoutMarkers,
+  splitMarkdownBlocks,
+} from '../services/markdownLayout';
+import { remarkEditorialTypography, formatEditorialHeadingText } from '../services/markdownPlugins';
+import { measureMarkdownLayout } from '../services/markdownImages';
 import { VINTAGE_PAPER_GRAIN_DATA_URI } from '../services/paperTexture';
 import {
   CustomBulletMarker,
@@ -73,97 +80,61 @@ interface ParsedSection {
   forceCompress: boolean;
 }
 
-function splitMarkdownBlocks(text: string): string[] {
-  const lines = text.split('\n');
-  const blocks: string[] = [];
-  let current: string[] = [];
-  let inFence = false;
-  let fenceChar = '';
-
-  const flush = () => {
-    if (current.length > 0) {
-      const joined = current.join('\n').trim();
-      if (joined) blocks.push(joined);
-      current = [];
-    }
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
-
-    if (fenceMatch) {
-      if (!inFence) {
-        flush();
-        inFence = true;
-        fenceChar = fenceMatch[1][0];
-        current.push(line);
-      } else if (trimmed.startsWith(fenceChar.repeat(3))) {
-        current.push(line);
-        inFence = false;
-        fenceChar = '';
-        flush();
-      } else {
-        current.push(line);
-      }
-      continue;
-    }
-
-    if (inFence) {
-      current.push(line);
-      continue;
-    }
-
-    if (trimmed === '') {
-      flush();
-      continue;
-    }
-
-    if (/^#{1,6}\s+/.test(trimmed)) {
-      flush();
-      blocks.push(line.trim());
-      continue;
-    }
-
-    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      flush();
-      blocks.push('---');
-      continue;
-    }
-
-    current.push(line);
-  }
-
-  flush();
-  return blocks;
+function isHeadingBlock(block: string): boolean {
+  return getHeadingLevel(block) !== undefined;
 }
 
-function isHeadingBlock(block: string): boolean {
-  return /^#{1,6}\s+/.test(block.trim());
+function isH2Block(block: string): boolean {
+  return getHeadingLevel(block) === 2;
+}
+
+function withDefinitions(content: string, definitions: string): string {
+  return definitions ? `${definitions}\n\n${content}` : content;
+}
+
+function getTaskChecked(node: ExtraProps['node']): boolean | undefined {
+  const classes = node?.properties.className;
+  if (!Array.isArray(classes) || !classes.includes('task-list-item')) return undefined;
+
+  const firstChild = node?.children.find((child) => child.type === 'element');
+  const checkbox = firstChild?.tagName === 'p'
+    ? firstChild.children.find((child) => child.type === 'element')
+    : firstChild;
+  if (checkbox?.tagName === 'input' && checkbox.properties.type === 'checkbox') {
+    return Boolean(checkbox.properties.checked);
+  }
 }
 
 function isDividerBlock(block: string): boolean {
-  return /^(?:-{3,}|\*{3,}|_{3,})$/.test(block.trim());
+  return block === '---';
 }
 
 function isHeadingOrDividerBlock(block: string): boolean {
   return isHeadingBlock(block) || isDividerBlock(block);
 }
 
-function isH2Block(block: string): boolean {
-  return /^##\s+/.test(block.trim());
+function getStandaloneImage(node: ExtraProps['node']) {
+  const children = node?.children.filter((child) => child.type !== 'text' || child.value.trim());
+  if (children?.length !== 1 || children[0].type !== 'element') return undefined;
+  const element = children[0];
+  if (element.tagName === 'img') return element;
+  if (element.tagName === 'a' && element.children.length === 1) {
+    const child = element.children[0];
+    if (child.type === 'element' && child.tagName === 'img') return child;
+  }
 }
 
 function isPlainListBlock(block: string): { isOrdered: boolean; items: string[] } | null {
-  const trimmed = block.trim();
-  if (trimmed.startsWith('>')) return null;
-  const lines = trimmed.split('\n');
+  const lines = block.split('\n');
+  const indent = lines[0].match(/^ {0,3}(?=\S)/)?.[0];
+  if (indent === undefined) return null;
   const items: string[] = [];
   let isOrdered: boolean | null = null;
 
   for (const line of lines) {
-    const ulMatch = line.match(/^\s*[-*+]\s+(.*)$/);
-    const olMatch = line.match(/^\s*(\d+)\.\s+(.*)$/);
+    const itemStart = line.startsWith(indent) ? line.slice(indent.length) : '';
+    const ulMatch = itemStart.match(/^[-*+]\s+(.*)$/);
+    const olMatch = itemStart.match(/^(\d+)[.)]\s+(.*)$/);
     if (ulMatch) {
       if (isOrdered === true) return null;
       isOrdered = false;
@@ -186,7 +157,7 @@ function isPlainListBlock(block: string): { isOrdered: boolean; items: string[] 
 function reserializeListItems(items: string[], isOrdered: boolean, startNumber = 1): string {
   if (!isOrdered) return items.join('\n');
   return items
-    .map((item, idx) => item.replace(/^\s*\d+\./, `${startNumber + idx}.`))
+    .map((item, idx) => item.replace(/^( {0,3})\d+([.)])/, (_, indent, delimiter) => `${indent}${startNumber + idx}${delimiter}`))
     .join('\n');
 }
 
@@ -214,6 +185,7 @@ function parseSteppedTrailFromHast(blockquoteNode: any): SteppedTrailItem[] | nu
   if (innerEls.length !== 1 || innerEls[0].tagName !== 'ol') return null;
 
   const olNode = innerEls[0];
+  if (olNode.properties?.className?.includes('contains-task-list')) return null;
   const liNodes = (olNode.children || []).filter((c: any) => c.tagName === 'li');
   if (liNodes.length === 0) return null;
 
@@ -413,6 +385,8 @@ const EditorialMarkdownBody: React.FC<{
   densitySpec: DensitySpec;
   h2StartIndex?: number;
   isCover?: boolean;
+  maxImageHeightPx?: number;
+  eagerImages?: boolean;
 }> = ({
   content,
   theme,
@@ -425,6 +399,8 @@ const EditorialMarkdownBody: React.FC<{
   densitySpec,
   h2StartIndex = 0,
   isCover = false,
+  maxImageHeightPx,
+  eagerImages = false,
 }) => {
   const enableMotifs = typography.enableMotifs !== false;
   const usePrintDisplay = shouldUsePrintDisplayFont(theme, typography);
@@ -432,6 +408,7 @@ const EditorialMarkdownBody: React.FC<{
     usePrintDisplay || (theme.defaultFont === 'poetic-serif' && (typography.fontStyle || 'auto') === 'auto');
 
   const {
+    letterSpacingEm,
     paragraphGapEm,
     listItemGapEm,
     blockGapEm,
@@ -441,6 +418,114 @@ const EditorialMarkdownBody: React.FC<{
     headingBottomEm,
   } = densitySpec;
 
+  const listStyle: React.CSSProperties = {
+    marginTop: '0.1em',
+    marginBottom: `${paragraphGapEm}em`,
+    textAlign: 'left',
+  };
+
+  const renderMinorHeading = (Tag: 'h4' | 'h5' | 'h6', children: React.ReactNode) => (
+    <Tag style={{
+      marginTop: `${headingTopEm * 0.65}em`,
+      marginBottom: `${headingBottomEm * 0.65}em`,
+      fontSize: `${baseFontPx * ({ h4: 1, h5: 0.94, h6: 0.88 }[Tag])}px`,
+      fontWeight: 600,
+      lineHeight: 1.48,
+      lineBreak: 'strict',
+      textWrap: 'wrap',
+      color: Tag === 'h6' ? theme.mutedColor : theme.headingColor,
+    }}>
+      {children}
+    </Tag>
+  );
+
+  const renderListItem = (children: React.ReactNode, node: ExtraProps['node'], number?: number, key?: React.Key | null) => {
+    const checked = getTaskChecked(node);
+    const useStampBadge = theme.id === 'print' || theme.id === 'indigo';
+    const bulletColor = theme.id === 'orca' ? '#E2AD3E' : theme.secondaryAccent;
+
+    let marker: React.ReactNode;
+    if (checked !== undefined) {
+      marker = (
+        <span
+          role="img"
+          aria-label={checked ? '已完成' : '未完成'}
+          className="inline-flex items-center justify-center shrink-0"
+          style={{ height: `${lineHeight}em`, width: '1em' }}
+        >
+          <span
+            className="inline-flex items-center justify-center"
+            style={{
+              width: '0.86em',
+              height: '0.86em',
+              border: '0.08em solid currentColor',
+              color: theme.headingColor,
+              borderRadius: '0.19em',
+              backgroundColor: checked ? theme.headingColor : undefined,
+            }}
+          >
+            {checked && (
+              <span style={{
+                width: '0.28em',
+                height: '0.47em',
+                border: `solid ${theme.paperBg}`,
+                borderWidth: '0 0.09em 0.09em 0',
+                transform: 'translateY(-0.05em) rotate(45deg)',
+              }} />
+            )}
+          </span>
+        </span>
+      );
+    } else if (number === undefined) {
+      marker = (
+        <span aria-hidden="true" className="inline-flex items-center justify-center shrink-0" style={{ height: `${lineHeight}em` }}>
+          <CustomBulletMarker bulletStyle={theme.bulletStyle} color={bulletColor} />
+        </span>
+      );
+    } else if (useStampBadge) {
+      marker = (
+        <span
+          aria-hidden="true"
+          className="inline-flex items-center justify-center rounded-full font-bold shrink-0 tabular-nums tracking-normal"
+          style={{
+            minWidth: '1.36em',
+            height: '1.36em',
+            paddingInline: '0.12em',
+            fontSize: '0.73em',
+            marginTop: `${Math.max(0.16, (lineHeight - 1.05) * 0.4)}em`,
+            backgroundColor: theme.headingColor,
+            color: theme.paperBg,
+            fontFamily: 'var(--font-ui)',
+          }}
+        >
+          {number}
+        </span>
+      );
+    } else {
+      marker = (
+        <span
+          aria-hidden="true"
+          className="shrink-0 font-semibold tabular-nums tracking-normal"
+          style={{ minWidth: '1.32em', color: theme.secondaryAccent, fontFamily: 'var(--font-ui)' }}
+        >
+          {number}.
+        </span>
+      );
+    }
+
+    return (
+      <li
+        key={key}
+        data-orca-li=""
+        className="flex items-start gap-[0.55em] last:!mb-0"
+        style={{ marginBottom: `${listItemGapEm}em`, lineBreak: 'strict', textWrap: 'pretty' }}
+      >
+        {marker}
+        <div className="min-w-0 flex-1 [&>p]:mb-1 [&>p:last-child]:mb-0">{children}</div>
+      </li>
+    );
+  };
+
   let h2Counter = h2StartIndex;
 
   return (
@@ -449,43 +534,71 @@ const EditorialMarkdownBody: React.FC<{
       style={{
         fontSize: `${baseFontPx}px`,
         lineHeight,
+        letterSpacing: `${letterSpacingEm}em`,
         color: theme.inkColor,
         textAlign: isCover ? 'center' : undefined,
-      }}
+        '--orca-code-bg': theme.codeBg,
+        '--orca-code-text': theme.codeText,
+        '--orca-code-border': theme.codeBorder,
+        '--orca-image-max-height': maxImageHeightPx === undefined ? undefined : `${maxImageHeightPx}px`,
+      } as React.CSSProperties}
     >
-      <style>{`
-        /* Prevent double-stacked spacing when a section divider (---) immediately precedes a heading */
-        .orca-editorial-body [data-orca-divider] + h2,
-        .orca-editorial-body [data-orca-divider] + [data-orca-h2],
-        .orca-editorial-body [data-orca-divider] + h3 {
-          margin-top: 0.2em !important;
-        }
-        /* Keep top heading flush with top padding when a paginated/sliced card begins with a section heading */
-        .orca-card-flow .orca-editorial-body > h2:first-child,
-        .orca-card-flow .orca-editorial-body > [data-orca-h2]:first-child,
-        .orca-card-flow .orca-editorial-body > h3:first-child,
-        .orca-card-flow .orca-editorial-body > h4:first-child {
-          margin-top: 0.12em !important;
-        }
-      `}</style>
-
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks, remarkEditorialTypography]}
+        remarkRehypeOptions={{ footnoteLabel: '脚注' }}
         components={{
-          p: ({ children }) => (
-            <p
+          p: ({ children, node }) => {
+            const image = getStandaloneImage(node);
+            if (image) {
+              const title = typeof image.properties.title === 'string' ? image.properties.title.trim() : '';
+              return (
+                <figure style={{ margin: `0.15em 0 ${blockGapEm}em`, textAlign: 'center' }}>
+                  {children}
+                  {title && (
+                    <figcaption style={{
+                      color: theme.mutedColor,
+                      fontSize: '0.82em',
+                      lineHeight: 1.55,
+                      marginTop: '0.55em',
+                      overflowWrap: 'anywhere',
+                    }}>
+                      {formatMarkdownText(title)}
+                    </figcaption>
+                  )}
+                </figure>
+              );
+            }
+            return (
+              <p
+                style={{
+                  marginTop: 0,
+                  marginBottom: `${paragraphGapEm}em`,
+                  textAlign: isCover ? 'center' : 'justify',
+                  lineBreak: 'strict',
+                  wordBreak: 'normal',
+                  overflowWrap: 'break-word',
+                  textWrap: 'pretty',
+                }}
+              >
+                {children}
+              </p>
+            );
+          },
+
+          section: ({ children }) => (
+            <section
+              className="orca-footnotes"
               style={{
-                marginTop: 0,
-                marginBottom: `${paragraphGapEm}em`,
-                textAlign: isCover ? 'center' : 'justify',
-                lineBreak: 'strict',
-                wordBreak: 'normal',
-                overflowWrap: 'break-word',
-                textWrap: 'pretty',
+                borderTop: '1px solid ' + theme.borderColor,
+                marginTop: blockGapEm + 'em',
+                paddingTop: '0.65em',
+                fontSize: '0.82em',
+                lineHeight: 1.55,
+                color: theme.mutedColor,
               }}
             >
               {children}
-            </p>
+            </section>
           ),
 
           h1: ({ children }) => {
@@ -545,7 +658,7 @@ const EditorialMarkdownBody: React.FC<{
                       ...boldHeadingStyle,
                       margin: 0,
                       fontSize: `${h1Size}px`,
-                      letterSpacing: '0.03em',
+                      letterSpacing: `${0.03 + letterSpacingEm}em`,
                       lineHeight: 1.28,
                       color: theme.headingColor,
                     }}
@@ -570,7 +683,7 @@ const EditorialMarkdownBody: React.FC<{
                       : `1.5px solid ${theme.isDark ? 'rgba(154,196,238,0.24)' : theme.borderColor}`,
                   fontSize: `${h1Size}px`,
                   lineHeight: 1.3,
-                  letterSpacing: usePrintDisplay ? '0.03em' : '-0.015em',
+                  letterSpacing: `${(usePrintDisplay ? 0.03 : -0.015) + letterSpacingEm}em`,
                   color: theme.headingColor,
                 }}
               >
@@ -579,7 +692,10 @@ const EditorialMarkdownBody: React.FC<{
             );
           },
 
-          h2: ({ children }) => {
+          h2: ({ children, id }) => {
+            if (id === 'footnote-label') {
+              return <h2 id={id} className="font-semibold" style={{ marginBottom: '0.5em', color: theme.headingColor }}>{children}</h2>;
+            }
             h2Counter += 1;
             const numStr = String(h2Counter).padStart(2, '0');
             const h2Size = baseFontPx * h2Ratio;
@@ -681,7 +797,7 @@ const EditorialMarkdownBody: React.FC<{
                   marginTop: `${headingTopEm}em`,
                   marginBottom: `${headingBottomEm}em`,
                   fontSize: `${h2Size}px`,
-                  letterSpacing: theme.id === 'botanical' || usePrintDisplay ? '0.03em' : '-0.01em',
+                  letterSpacing: `${(theme.id === 'botanical' || usePrintDisplay ? 0.03 : -0.01) + letterSpacingEm}em`,
                   lineHeight: 1.38,
                   color: theme.id === 'night-cold' ? theme.accentColor : theme.headingColor,
                 }}
@@ -710,22 +826,9 @@ const EditorialMarkdownBody: React.FC<{
             </h3>
           ),
 
-          h4: ({ children }) => (
-            <h4
-              style={{
-                marginTop: `${headingTopEm * 0.65}em`,
-                marginBottom: `${headingBottomEm * 0.65}em`,
-                fontSize: `${baseFontPx}px`,
-                fontWeight: 600,
-                lineHeight: 1.48,
-                color: theme.headingColor,
-                lineBreak: 'strict',
-                textWrap: 'wrap',
-              }}
-            >
-              {children}
-            </h4>
-          ),
+          h4: ({ children }) => renderMinorHeading('h4', children),
+          h5: ({ children }) => renderMinorHeading('h5', children),
+          h6: ({ children }) => renderMinorHeading('h6', children),
 
           strong: ({ children }) => {
             if (theme.id === 'print') {
@@ -786,7 +889,11 @@ const EditorialMarkdownBody: React.FC<{
             </mark>
           ),
 
-          a: ({ children, href }) => {
+          a: ({ children, href, node }) => {
+            if (node?.properties.dataFootnoteBackref !== undefined) return null;
+            if (node?.properties.dataFootnoteRef !== undefined) {
+              return <span style={{ color: theme.headingColor }}>{children}</span>;
+            }
             const rawHref = typeof href === 'string' ? href.trim() : '';
             const isSafeHref = /^(?:https?:\/\/|mailto:)/i.test(rawHref);
             if (!isSafeHref) {
@@ -818,7 +925,7 @@ const EditorialMarkdownBody: React.FC<{
             );
           },
 
-          img: ({ src, alt }) => {
+          img: ({ src, alt, title }) => {
             const rawSrc = typeof src === 'string' ? src.trim() : '';
             const isSafeImgSrc =
               /^(?:https?:\/\/|\/(?!\/))/i.test(rawSrc) ||
@@ -828,14 +935,12 @@ const EditorialMarkdownBody: React.FC<{
               <img
                 src={rawSrc}
                 alt={alt || ''}
-                loading="lazy"
+                title={title}
+                className="orca-markdown-image"
+                loading={eagerImages ? 'eager' : 'lazy'}
                 referrerPolicy="no-referrer"
                 crossOrigin="anonymous"
                 style={{
-                  maxWidth: '100%',
-                  height: 'auto',
-                  display: 'block',
-                  margin: `0.4em auto ${paragraphGapEm}em`,
                   borderRadius: theme.id === 'print' ? '4px' : '8px',
                 }}
               />
@@ -851,115 +956,26 @@ const EditorialMarkdownBody: React.FC<{
           ),
 
           ul: ({ children }) => (
-            <ul
-              className="orca-ul list-none p-0"
-              style={{
-                marginTop: '0.1em',
-                marginBottom: `${paragraphGapEm}em`,
-                textAlign: 'left',
-              }}
-            >
+            <ul className="orca-ul list-none p-0" style={listStyle}>
               {children}
             </ul>
           ),
 
           ol: ({ children, start }) => {
             const startNum = typeof start === 'number' ? start : 1;
-            const items = React.Children.toArray(children).filter((child) =>
-              React.isValidElement(child)
-            );
-
             return (
-              <ol
-                start={startNum}
-                className="orca-ol list-none p-0"
-                style={{
-                  marginTop: '0.1em',
-                  marginBottom: `${paragraphGapEm}em`,
-                  textAlign: 'left',
-                }}
-              >
-                {items.map((item, idx) => {
-                  const itemEl = item as React.ReactElement<{ children?: React.ReactNode }>;
-                  const num = startNum + idx;
-                  const useStampBadge = theme.id === 'print' || theme.id === 'indigo';
-
-                  return (
-                    <li
-                      key={idx}
-                      data-orca-li=""
-                      className="flex items-start gap-[0.55em]"
-                      style={{
-                        marginBottom: idx === items.length - 1 ? 0 : `${listItemGapEm}em`,
-                        lineBreak: 'strict',
-                        textWrap: 'pretty',
-                      }}
-                    >
-                      {useStampBadge ? (
-                        <span
-                          aria-hidden="true"
-                          className="inline-flex items-center justify-center rounded-full font-bold shrink-0 tabular-nums"
-                          style={{
-                            width: '1.36em',
-                            height: '1.36em',
-                            fontSize: '0.73em',
-                            marginTop: `${Math.max(0.16, (lineHeight - 1.05) * 0.4)}em`,
-                            backgroundColor: theme.headingColor,
-                            color: theme.paperBg,
-                            fontFamily: 'var(--font-ui)',
-                          }}
-                        >
-                          {num}
-                        </span>
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          className="shrink-0 font-semibold tabular-nums"
-                          style={{
-                            minWidth: '1.32em',
-                            color: theme.secondaryAccent,
-                            fontFamily: 'var(--font-ui)',
-                          }}
-                        >
-                          {num}.
-                        </span>
-                      )}
-                      <div className="min-w-0 flex-1 [&>p]:mb-1 [&>p:last-child]:mb-0">
-                        {itemEl.props.children}
-                      </div>
-                    </li>
-                  );
+              <ol start={startNum} className="orca-ol list-none p-0" style={listStyle}>
+                {React.Children.toArray(children).filter(React.isValidElement).map((child, idx) => {
+                  const item = child as React.ReactElement<ExtraProps & { children?: React.ReactNode }>;
+                  return renderListItem(item.props.children, item.props.node, startNum + idx, item.key);
                 })}
               </ol>
             );
           },
 
-          li: ({ children }) => {
-            const bulletColor = theme.id === 'orca' ? '#E2AD3E' : theme.secondaryAccent;
+          li: ({ children, node }) => renderListItem(children, node),
 
-            return (
-              <li
-                data-orca-li=""
-                className="flex items-start gap-[0.55em] last:!mb-0"
-                style={{
-                  marginBottom: `${listItemGapEm}em`,
-                  lineBreak: 'strict',
-                  textWrap: 'pretty',
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-center justify-center shrink-0"
-                  style={{
-                    height: `${lineHeight}em`,
-                  }}
-                >
-                  <CustomBulletMarker bulletStyle={theme.bulletStyle} color={bulletColor} />
-                </span>
-                <div className="min-w-0 flex-1 [&>p]:mb-1 [&>p:last-child]:mb-0">{children}</div>
-              </li>
-            );
-          },
+          input: () => null,
 
           blockquote: ({ node, children }) => {
             const steppedItems = parseSteppedTrailFromHast(node);
@@ -1095,33 +1111,6 @@ const EditorialMarkdownBody: React.FC<{
             );
           },
 
-          code: ({ className, children, ...props }) => {
-            const isBlock = Boolean(className && className.includes('language-'));
-            if (isBlock) {
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            }
-            return (
-              <code
-                style={{
-                  fontFamily: 'var(--font-mono-editor)',
-                  fontSize: '0.86em',
-                  backgroundColor: theme.codeBg,
-                  color: theme.codeText,
-                  border: `1px solid ${theme.codeBorder}`,
-                  padding: '0.1em 0.34em',
-                  borderRadius: '4px',
-                }}
-                {...props}
-              >
-                {children}
-              </code>
-            );
-          },
-
           pre: ({ children }) => (
             <pre
               style={{
@@ -1134,8 +1123,10 @@ const EditorialMarkdownBody: React.FC<{
                 borderRadius: theme.id === 'print' ? '4px' : '8px',
                 padding: '0.85em 1.08em',
                 margin: `0.15em 0 ${blockGapEm}em`,
-                overflowX: 'auto',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
                 textAlign: 'left',
+                letterSpacing: 'normal',
               }}
             >
               {children}
@@ -1166,9 +1157,11 @@ const EditorialMarkdownBody: React.FC<{
             </div>
           ),
 
-          th: ({ children }) => (
+          th: ({ children, style }) => (
             <th
               style={{
+                ...style,
+                overflowWrap: 'anywhere',
                 padding: '0.54em 0.76em',
                 fontWeight: 600,
                 color: theme.headingColor,
@@ -1180,9 +1173,11 @@ const EditorialMarkdownBody: React.FC<{
             </th>
           ),
 
-          td: ({ children }) => (
+          td: ({ children, style }) => (
             <td
               style={{
+                ...style,
+                overflowWrap: 'anywhere',
                 padding: '0.52em 0.76em',
                 borderBottom: `1px solid ${theme.isDark ? 'rgba(255,255,255,0.08)' : theme.borderColor}`,
               }}
@@ -1265,17 +1260,7 @@ function splitProseParagraphByBudget(
   fullBlockCssH: number
 ): [string, string] | null {
   const trimmed = text.trim();
-  if (
-    !trimmed ||
-    trimmed.startsWith('#') ||
-    trimmed.startsWith('>') ||
-    trimmed.startsWith('```') ||
-    trimmed.startsWith('~~~') ||
-    trimmed.includes('|') ||
-    isPlainListBlock(trimmed)
-  ) {
-    return null;
-  }
+  if (!isSplittableProse(text)) return null;
 
   const segments = trimmed.match(/[^。！？；\n]+[。！？；\n]*\s*/g);
   if (!segments || segments.length < 2) return null;
@@ -1367,12 +1352,7 @@ type LongModeViewProps = Pick<
 
 const LongModeView = forwardRef<HTMLDivElement, LongModeViewProps>(
   ({ markdown, theme, typography, exportMode, longCardLayout }, ref) => {
-    const cleanedMarkdown = useMemo(() => {
-      let content = cleanCitations(markdown);
-      content = insertSpaceInMarkdown(content);
-      content = content.replace(/>>--->>/g, '').replace(/<<---<</g, '');
-      return content;
-    }, [markdown]);
+    const cleanedMarkdown = useMemo(() => removeLayoutMarkers(markdown), [markdown]);
 
     const enableMotifs = typography.enableMotifs !== false;
     const frameStyle = typography.frameStyle || 'single';
@@ -1394,11 +1374,11 @@ const LongModeView = forwardRef<HTMLDivElement, LongModeViewProps>(
           : 'max-w-[400px] sm:max-w-[524px]';
 
     const { botanicalHeroTitle, bodyMarkdown } = useMemo(() => {
-      const trimmed = cleanedMarkdown.trim();
+      const trimmed = cleanedMarkdown.replace(/^(?:[ \t]*\r?\n)+/, '');
       if (theme.id === 'botanical' && enableMotifs && /^#\s+[^\n]+/.test(trimmed)) {
         const match = trimmed.match(/^#\s+([^\n]+)\n*([\s\S]*)$/);
         if (match) {
-          return { botanicalHeroTitle: match[1].trim(), bodyMarkdown: match[2] };
+          return { botanicalHeroTitle: formatMarkdownText(match[1].trim()), bodyMarkdown: match[2] };
         }
       }
       return { botanicalHeroTitle: null, bodyMarkdown: cleanedMarkdown };
@@ -1477,6 +1457,7 @@ const LongModeView = forwardRef<HTMLDivElement, LongModeViewProps>(
                 bodyMarkdown.trim() ? (
                   <EditorialMarkdownBody
                     content={bodyMarkdown}
+                    eagerImages={Boolean(exportMode)}
                     theme={theme}
                     typography={typography}
                     baseFontPx={sizeSpec.longFontPx}
@@ -1557,27 +1538,22 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
     const { padY, padX } = parseExportPaddingPx(padding);
     const contentWidthCss = Math.max(1, cardCssWidth - 2 - padX * 2);
 
-    const cleanedMarkdown = useMemo(() => {
-      let content = cleanCitations(markdown);
-      content = insertSpaceInMarkdown(content);
-      content = content.replace(/>>--->>/g, '').replace(/<<---<</g, '');
-      return content;
-    }, [markdown]);
+    const cleanedMarkdown = useMemo(() => removeLayoutMarkers(markdown), [markdown]);
 
-    const { botanicalHeroTitle, flatBlocks } = useMemo(() => {
-      const trimmed = cleanedMarkdown.trim();
+    const { botanicalHeroTitle, blocks: flatBlocks, definitions } = useMemo(() => {
+      const trimmed = cleanedMarkdown.replace(/^(?:[ \t]*\r?\n)+/, '');
       if (theme.id === 'botanical' && enableMotifs && /^#\s+[^\n]+/.test(trimmed)) {
         const match = trimmed.match(/^#\s+([^\n]+)\n*([\s\S]*)$/);
         if (match) {
           return {
-            botanicalHeroTitle: match[1].trim(),
-            flatBlocks: splitMarkdownBlocks(match[2]),
+            botanicalHeroTitle: formatMarkdownText(match[1].trim()),
+            ...splitMarkdownBlocks(match[2]),
           };
         }
       }
       return {
         botanicalHeroTitle: null,
-        flatBlocks: splitMarkdownBlocks(cleanedMarkdown),
+        ...splitMarkdownBlocks(cleanedMarkdown.replace(/\r\n?/g, '\n')),
       };
     }, [cleanedMarkdown, theme.id, enableMotifs]);
 
@@ -1711,18 +1687,8 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
         let headIdx = 0;
 
         const isSplittableLongProse = (block: string): boolean => {
+          if (!isSplittableProse(block)) return false;
           const t = block.trim();
-          if (
-            !t ||
-            t.startsWith('#') ||
-            t.startsWith('>') ||
-            t.startsWith('```') ||
-            t.startsWith('~~~') ||
-            t.includes('|') ||
-            isPlainListBlock(t)
-          ) {
-            return false;
-          }
           const segments = t.match(/[^。！？；\n]+[。！？；\n]*\s*/g);
           return Boolean(segments && segments.length >= 2);
         };
@@ -1772,10 +1738,10 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
           const currentSliceIdx = rawSlices.length;
           const { minCss, maxCss } = getBudget(currentSliceIdx);
           const item = queue[headIdx];
-          const trimmed = item.block.trim();
+          const headingLevel = getHeadingLevel(item.block);
           const hasNonHeadingInCur = curItems.some((it) => !isHeadingOrDividerBlock(it.block));
 
-          if (curItems.length === 0 && isDividerBlock(trimmed)) {
+          if (curItems.length === 0 && isDividerBlock(item.block)) {
             headIdx += 1;
             continue;
           }
@@ -1784,7 +1750,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
           if (
             hasNonHeadingInCur &&
             curH >= minCss &&
-            (isDividerBlock(trimmed) || /^#{1,2}\s+/.test(trimmed))
+            (item.block === '---' || headingLevel === 1 || headingLevel === 2)
           ) {
             flushSlice(true);
             continue;
@@ -1845,7 +1811,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
               (!hasNonHeadingInCur || curH + item.itemBottoms[splitK - 1] >= minCss * 0.65)
             ) {
               const baseStart = listInfo.isOrdered
-                ? parseInt(listInfo.items[0].match(/^\s*(\d+)\./)?.[1] || '1', 10)
+                ? parseInt(listInfo.items[0].match(/^\s*(\d+)[.)]/)?.[1] || '1', 10)
                 : 1;
               const headList = reserializeListItems(
                 listInfo.items.slice(0, splitK),
@@ -1992,8 +1958,7 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
         setSlices(numberedSlices);
       };
 
-      const timer = setTimeout(computeSlices, 40);
-      return () => clearTimeout(timer);
+      return measureMarkdownLayout(measureContainerRef.current, computeSlices, 40, true);
     }, [
       flatBlocks,
       botanicalHeroTitle,
@@ -2045,7 +2010,8 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
             {flatBlocks.map((block, i) => (
               <div key={i} data-measure-block="" className="flow-root">
                 <EditorialMarkdownBody
-                  content={block}
+                  content={withDefinitions(block, definitions)}
+                  eagerImages
                   theme={theme}
                   typography={typography}
                   baseFontPx={sizeSpec.longFontPx}
@@ -2098,7 +2064,8 @@ const LongSplitExportView = forwardRef<HTMLDivElement, LongSplitExportViewProps>
                 <div className="relative z-10 flex-1 [&_.orca-editorial-body>*:last-child]:!mb-0">
                   {sliceMarkdown.trim() && (
                     <EditorialMarkdownBody
-                      content={sliceMarkdown}
+                      content={withDefinitions(sliceMarkdown, definitions)}
+                      eagerImages
                       theme={theme}
                       typography={typography}
                       baseFontPx={sizeSpec.longFontPx}
@@ -2196,6 +2163,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
     const contentWidthPx = XH_TARGET_WIDTH - densitySpec.xhPaddingX * 2;
     const bottomPaddingPx = hasBottomMeta ? 128 : densitySpec.xhPaddingTop;
     const CONTENT_MAX_H = XH_TARGET_HEIGHT - densitySpec.xhPaddingTop - bottomPaddingPx;
+    const maxImageHeightPx = CONTENT_MAX_H - sizeSpec.xhBasePx * 3;
 
     useEffect(() => {
       renderNotifiedRef.current = false;
@@ -2251,30 +2219,25 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
     const previewScale = exportMode ? 1 : Math.min(containerWidth, 460) / XH_TARGET_WIDTH;
     const scaledHeight = XH_TARGET_HEIGHT * previewScale;
 
-    const cleanedMarkdown = useMemo(() => {
-      let content = cleanCitations(markdown);
-      content = insertSpaceInMarkdown(content);
-      return content;
-    }, [markdown]);
-
-    const { parsedSections, flatMeasureBlocks } = useMemo(() => {
-      // Parse >>--->> (page break) and <<---<< (compress) independently in exact sequence
-      const tokens = cleanedMarkdown.split(/(>>--->>|<<---<<)/);
+    const { parsedSections, flatMeasureBlocks, definitions } = useMemo(() => {
+      const source = markdown.replace(/\r\n?/g, '\n');
+      const markers = findLayoutMarkers(source);
       const sections: ParsedSection[] = [];
+      const definitions: string[] = [];
+      let start = 0;
       let pendingForcePage = false;
 
-      for (let i = 0; i < tokens.length; i += 2) {
-        const rawChunk = (tokens[i] || '').trim();
-        const trailingMarker = tokens[i + 1];
-        const isCompressEnd = trailingMarker === '<<---<<';
-
-        if (rawChunk) {
+      for (const marker of [...markers, undefined]) {
+        const chunk = source.slice(start, marker?.start ?? source.length);
+        const split = splitMarkdownBlocks(chunk);
+        if (split.definitions) definitions.push(split.definitions);
+        if (split.blocks.length > 0) {
           sections.push({
-            blocks: splitMarkdownBlocks(rawChunk),
+            blocks: split.blocks,
             forcePage: pendingForcePage,
-            forceCompress: isCompressEnd,
+            forceCompress: marker?.value === COMPRESS,
           });
-        } else if (pendingForcePage && trailingMarker === '>>--->>') {
+        } else if (!chunk.trim() && pendingForcePage && marker?.value === PAGE_BREAK) {
           sections.push({
             blocks: [],
             forcePage: true,
@@ -2282,7 +2245,8 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           });
         }
 
-        pendingForcePage = Boolean(trailingMarker);
+        pendingForcePage = Boolean(marker);
+        start = marker?.end ?? source.length;
       }
 
       const flat: string[] = [];
@@ -2292,8 +2256,8 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
         }
       }
 
-      return { parsedSections: sections, flatMeasureBlocks: flat };
-    }, [cleanedMarkdown]);
+      return { parsedSections: sections, flatMeasureBlocks: flat, definitions: definitions.join('\n\n') };
+    }, [markdown]);
 
     useEffect(() => {
       const runPagination = () => {
@@ -2438,14 +2402,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
                   minFollowH = nextMetric.itemBottoms[1] + 16;
                 } else {
                   const nextTrimmed = nextBlock.trim();
-                  const nextSplittablePara =
-                    !nextTrimmed.startsWith('#') &&
-                    !nextTrimmed.startsWith('>') &&
-                    !nextTrimmed.startsWith('```') &&
-                    !nextTrimmed.startsWith('~~~') &&
-                    !nextTrimmed.includes('|') &&
-                    !nextList;
-                  if (nextSplittablePara) {
+                  if (isSplittableProse(nextBlock)) {
                     const hardLines = nextTrimmed.split('\n').filter((l) => l.trim().length > 0);
                     if (hardLines.length >= 4) {
                       minFollowH = Math.ceil((nextMetric.height / hardLines.length) * 2) + 12;
@@ -2480,7 +2437,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
 
               if (splitK >= 2) {
                 const baseStart = listInfo.isOrdered
-                  ? parseInt(listInfo.items[0].match(/^\s*(\d+)\./)?.[1] || '1', 10)
+                  ? parseInt(listInfo.items[0].match(/^\s*(\d+)[.)]/)?.[1] || '1', 10)
                   : 1;
                 const headItems = listInfo.items.slice(0, splitK);
                 const tailItems = listInfo.items.slice(splitK);
@@ -2502,16 +2459,8 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
               }
             }
 
-            const trimmedBlock = block.trim();
-            const isSplittablePara =
-              !trimmedBlock.startsWith('#') &&
-              !trimmedBlock.startsWith('>') &&
-              !trimmedBlock.startsWith('```') &&
-              !trimmedBlock.startsWith('~~~') &&
-              !trimmedBlock.includes('|') &&
-              !listInfo;
-
-            if (isSplittablePara) {
+            if (isSplittableProse(block)) {
+              const trimmedBlock = block.trim();
               const hardLines = trimmedBlock.split('\n').filter((l) => l.trim().length > 0);
               if (hardLines.length >= 4 && curItems.length > 0) {
                 const remainingH = CONTENT_MAX_H - curH;
@@ -2598,7 +2547,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
             if (splitAt > 0) {
               if (
                 finalPages.length === 0 &&
-                section.blocks[0].trim().startsWith('# ')
+                getHeadingLevel(section.blocks[0]) === 1
               ) {
                 const coverBlocks: string[] = [section.blocks[0]];
                 let coverH = blockMetrics[globalIdx].height;
@@ -2634,7 +2583,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           if (
             finalPages.length === 0 &&
             count > 0 &&
-            section.blocks[0].trim().startsWith('# ')
+            getHeadingLevel(section.blocks[0]) === 1
           ) {
             const coverBlocks: string[] = [section.blocks[0]];
             let coverH = blockMetrics[globalIdx].height;
@@ -2644,7 +2593,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
             let restOffset = 1;
 
             for (let k = 1; k < count; k++) {
-              const candidate = section.blocks[k].trim();
+              const candidate = section.blocks[k];
               if (isHeadingOrDividerBlock(candidate)) {
                 restOffset = k;
                 break;
@@ -2698,8 +2647,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
       };
 
       const delay = exportMode ? 35 : 180;
-      const timer = setTimeout(runPagination, delay);
-      return () => clearTimeout(timer);
+      return measureMarkdownLayout(measureContainerRef.current, runPagination, delay, exportMode);
     }, [
       flatMeasureBlocks,
       parsedSections,
@@ -2725,13 +2673,13 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
         enableMotifs &&
         idx === 0 &&
         rawPageBlocks.length > 0 &&
-        rawPageBlocks[0].trim().startsWith('# ')
+        /^ {0,3}#[ \t]+/.test(rawPageBlocks[0])
       ) {
-        botanicalHeroTitle = rawPageBlocks[0].trim().replace(/^#\s+/, '');
+        botanicalHeroTitle = formatMarkdownText(rawPageBlocks[0].trim().replace(/^#\s+/, ''));
         renderBlocks = rawPageBlocks.slice(1);
       }
 
-      const pageMarkdown = renderBlocks.join('\n\n').replace(/<<---<</g, '');
+      const pageMarkdown = renderBlocks.join('\n\n');
       const centerCoverContent = page.isCover && !botanicalHeroTitle && theme.id !== 'indigo';
       const showPageCounterHere = showPageNumbers && paginatedPages.length > 1;
       const renderFooterRow = userFooter.length > 0 || showPageCounterHere;
@@ -2790,7 +2738,9 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
             >
               {pageMarkdown.trim() && (
                 <EditorialMarkdownBody
-                  content={pageMarkdown}
+                  content={withDefinitions(pageMarkdown, definitions)}
+                  maxImageHeightPx={maxImageHeightPx}
+                  eagerImages={exportMode}
                   theme={theme}
                   typography={typography}
                   baseFontPx={sizeSpec.xhBasePx}
@@ -2855,7 +2805,8 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
           {flatMeasureBlocks.map((block, i) => (
             <div key={i} data-measure-block="" className="flow-root">
               <EditorialMarkdownBody
-                content={block}
+                content={withDefinitions(block, definitions)}
+                eagerImages
                 theme={theme}
                 typography={typography}
                 baseFontPx={sizeSpec.xhBasePx}
@@ -2865,6 +2816,7 @@ const XHModeView = forwardRef<HTMLDivElement, InternalViewProps>(
                 lineHeight={densitySpec.lineHeight}
                 densitySpec={densitySpec}
                 h2StartIndex={i}
+                maxImageHeightPx={maxImageHeightPx}
               />
             </div>
           ))}

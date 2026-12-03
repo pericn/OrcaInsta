@@ -5,6 +5,7 @@ import { PreviewMode } from '../types';
 interface EditorToolbarProps {
   markdown: string;
   previewMode: PreviewMode;
+  hasMarkers: boolean;
   onInsertPageBreak: () => void;
   onInsertCompress: () => void;
   onClearMarkers: () => void;
@@ -16,6 +17,7 @@ interface EditorToolbarProps {
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   markdown,
   previewMode,
+  hasMarkers,
   onInsertPageBreak,
   onInsertCompress,
   onClearMarkers,
@@ -26,7 +28,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const [confirmingClearMarkers, setConfirmingClearMarkers] = useState(false);
 
   const charCount = markdown.trim().length;
-  const hasMarkers = />>--->>|<<---<</.test(markdown);
 
   return (
     <div className="hidden md:block shrink-0 border-t border-[#dfe3e8] bg-[#f8f9fa] z-20">

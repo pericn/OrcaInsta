@@ -25,6 +25,8 @@ import { Toast, ToastType } from './components/Toast';
 import { DEFAULT_MARKDOWN, THEMES, TYPOGRAPHY_CONFIGS } from './constants';
 import { generateBaseFileName, generateFileName } from './services/textUtils';
 import { extractMarkdownFromAIResponse } from './services/promptService';
+import { waitForMarkdownImages } from './services/markdownImages';
+import { COMPRESS, PAGE_BREAK, findLayoutMarkers, removeLayoutMarkers } from './services/markdownLayout';
 import { StorageService, normalizeLegacyThemeId } from './services/storageService';
 import {
   EXPORT_NODE_FILTER,
@@ -509,16 +511,16 @@ function App() {
   );
 
   const handleInsertPageBreak = useCallback(() => {
-    insertMarkerAtCursor('>>--->>', '分页符');
+    insertMarkerAtCursor(PAGE_BREAK, '分页符');
   }, [insertMarkerAtCursor]);
 
   const handleInsertCompress = useCallback(() => {
-    insertMarkerAtCursor('<<---<<', '压缩符');
+    insertMarkerAtCursor(COMPRESS, '压缩符');
   }, [insertMarkerAtCursor]);
 
   const handleClearMarkers = useCallback(() => {
-    const cleaned = markdown.replace(/\n?(>>--->>|<<---<<)\n?/g, '\n').trim();
-    if (cleaned !== markdown.trim()) {
+    const cleaned = removeLayoutMarkers(markdown);
+    if (cleaned !== markdown) {
       setUndoSnapshot(markdown);
       setMarkdown(cleaned);
       showToast('已清除文中全部分页与压缩标记', 'info');
@@ -712,6 +714,9 @@ function App() {
       }
 
       try {
+        await waitForMarkdownImages(contentDiv);
+        if (cancelled) return;
+
         if (exportJob.type === 'long') {
           const { offsetWidth, offsetHeight } = contentDiv;
           const targetWidth = LONG_TARGET_WIDTH;
@@ -954,7 +959,10 @@ function App() {
   }, [deliverImageBundle, exportJob, showToast, updateProgressToast]);
 
   const exportingAction: ExportAction = exportJob?.type ?? null;
-  const hasMarkers = />>--->>|<<---<</.test(markdown);
+  const hasMarkers = React.useMemo(
+    () => findLayoutMarkers(deferredMarkdown).length > 0,
+    [deferredMarkdown]
+  );
   const isMobileEditing = activeMobileTab === 'editor' && (isKeyboardOpen || isEditorFocused);
   const showKeyboardBar = previewMode === 'xh' && isMobileEditing;
 
@@ -999,6 +1007,7 @@ function App() {
           <EditorToolbar
             markdown={markdown}
             previewMode={previewMode}
+            hasMarkers={hasMarkers}
             onInsertPageBreak={handleInsertPageBreak}
             onInsertCompress={handleInsertCompress}
             onClearMarkers={handleClearMarkers}

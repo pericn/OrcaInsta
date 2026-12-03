@@ -74,6 +74,49 @@ input {
   font-family: var(--font-serif-poetic);
 }
 
+.orca-editorial-body [data-orca-divider] + :is(h2, [data-orca-h2], h3) {
+  margin-top: 0.2em !important;
+}
+
+.orca-card-flow .orca-editorial-body > :is(h2, [data-orca-h2], h3, h4, h5, h6):first-child {
+  margin-top: 0.12em !important;
+}
+
+.orca-editorial-body code {
+  font-family: var(--font-mono-editor);
+  letter-spacing: normal;
+}
+
+.orca-editorial-body :not(pre) > code {
+  font-size: 0.86em;
+  background-color: var(--orca-code-bg);
+  color: var(--orca-code-text);
+  border: 1px solid var(--orca-code-border);
+  padding: 0.1em 0.34em;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+}
+
+.orca-markdown-image {
+  display: inline-block;
+  max-width: 100%;
+  max-height: var(--orca-image-max-height, none);
+  width: auto;
+  height: auto;
+  vertical-align: middle;
+}
+
+.orca-editorial-body figure .orca-markdown-image {
+  display: block;
+  margin-inline: auto;
+}
+
+.orca-footnotes > ol:last-child {
+  margin-bottom: 0 !important;
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible {

@@ -211,6 +211,7 @@ export const THEMES: ThemeConfig[] = [
 
 export interface DensitySpec {
   lineHeight: number;
+  letterSpacingEm: number;
   paragraphGapEm: number;
   listItemGapEm: number;
   blockGapEm: number;
@@ -229,6 +230,7 @@ export interface DensitySpec {
 export const DENSITY_SPECS: Record<LayoutDensity, DensitySpec> = {
   compact: {
     lineHeight: 1.68,
+    letterSpacingEm: 0,
     paragraphGapEm: 0.8,
     listItemGapEm: 0.34,
     blockGapEm: 0.92,
@@ -245,6 +247,7 @@ export const DENSITY_SPECS: Record<LayoutDensity, DensitySpec> = {
   },
   balanced: {
     lineHeight: 1.85,
+    letterSpacingEm: 0.025,
     paragraphGapEm: 1.12,
     listItemGapEm: 0.48,
     blockGapEm: 1.25,
@@ -261,6 +264,7 @@ export const DENSITY_SPECS: Record<LayoutDensity, DensitySpec> = {
   },
   airy: {
     lineHeight: 2.02,
+    letterSpacingEm: 0.055,
     paragraphGapEm: 1.42,
     listItemGapEm: 0.64,
     blockGapEm: 1.58,
